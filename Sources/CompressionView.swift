@@ -16,12 +16,6 @@ struct CompressionView: View {
         }
         .padding(28)
         .background(Color(nsColor: .windowBackgroundColor))
-        .alert("Ubah halaman menjadi gambar?", isPresented: $model.confirmsImageMode) {
-            Button("Batal", role: .cancel) {}
-            Button("Lanjutkan") { model.compress(imageMode: true) }
-        } message: {
-            Text("Teks kecil bisa kurang tajam. Teks pada salinan tidak bisa diseleksi atau dicari, dan tautan tidak bisa diklik.")
-        }
         .onDisappear { model.cancel() }
     }
 
@@ -35,10 +29,10 @@ struct CompressionView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Kompres PDF")
+                Text("Compress PDF")
                     .font(.system(size: 29, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Siapkan PDF untuk batas unggah 1 MB.")
+                Text("Keep text selectable and aim for an upload size under 1 MB.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -54,17 +48,17 @@ struct CompressionView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.source?.lastPathComponent ?? "Seret satu PDF ke sini")
+                Text(model.source?.lastPathComponent ?? "Drop a PDF here")
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(model.source?.lastPathComponent ?? "Seret satu PDF ke sini")
+                    .help(model.source?.lastPathComponent ?? "Drop a PDF here")
                 Text(model.fileDetail)
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button(model.source == nil ? "Pilih PDF…" : "Ganti PDF…", action: model.chooseFile)
+            Button(model.source == nil ? "Choose PDF…" : "Change PDF…", action: model.chooseFile)
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(model.isWorking)
         }
@@ -95,35 +89,34 @@ struct CompressionView: View {
         switch model.stage {
         case .ready:
             EmptyView()
-        case .working(let imageMode):
+        case .working:
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
-                Text(imageMode ? "Mencoba beberapa tingkat kualitas…" : "Mengoptimalkan PDF…")
+                Text("Compressing images and checking text…")
                     .font(.callout)
             }
         case .alreadySmall(let bytes):
-            note("PDF sudah di bawah 1 MB", detail: "Berkas asli berukuran \(exactBytes(bytes)) dan siap diunggah.", icon: "checkmark.circle.fill", color: .green)
-        case .offerImageMode:
+            note("Already under 1 MB", detail: "Your original is \(exactBytes(bytes)) and has selectable text.", icon: "checkmark.circle.fill", color: .green)
+        case .noText:
             note(
-                "Ukuran belum di bawah batas",
-                detail: "Coba ubah halaman menjadi gambar agar ukuran bisa ditekan lebih jauh.",
-                icon: "doc.text.image", color: .orange
+                "No selectable text found",
+                detail: "Export a PDF with selectable text from the source document, then try that copy.",
+                icon: "doc.text.magnifyingglass", color: .orange
             )
         case .result(let pdf):
             note(
-                "Hasil di bawah 1 MB",
-                detail: "\(exactBytes(pdf.originalBytes)) → \(exactBytes(pdf.data.count))"
-                    + (pdf.isImageOnly ? "  ·  Halaman berupa gambar" : ""),
+                "Under 1 MB · Original text verified",
+                detail: "\(exactBytes(pdf.originalBytes)) → \(exactBytes(pdf.data.count))",
                 icon: "checkmark.circle.fill", color: .green
             )
         case .aboveLimit(let bytes):
             note(
-                "Target belum tercapai",
-                detail: "Ukuran terkecil yang terukur \(exactBytes(bytes)).",
+                "Could not reach 1 MB",
+                detail: "The smallest version that retained the original text was \(exactBytes(bytes)).",
                 icon: "exclamationmark.circle.fill", color: .orange
             )
         case .failed(let message):
-            note("PDF belum bisa diproses", detail: message, icon: "exclamationmark.circle.fill", color: .orange)
+            note("Could not process this PDF", detail: message, icon: "exclamationmark.circle.fill", color: .orange)
         }
 
         if let message = model.saveFeedback {
@@ -136,26 +129,23 @@ struct CompressionView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Label("Diproses di Mac ini", systemImage: "lock")
+            Label("Processed on this Mac", systemImage: "lock")
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()
             switch model.stage {
             case .working:
-                Button("Batalkan", action: model.cancel)
-            case .offerImageMode:
-                Button("Coba kompresi gambar…") { model.confirmsImageMode = true }
-                    .buttonStyle(.borderedProminent)
+                Button("Cancel", action: model.cancel)
             case .result(let pdf):
-                Button("Simpan salinan…") { model.save(pdf) }
+                Button("Save Copy…") { model.save(pdf) }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
             case .ready:
-                Button("Kompres") { model.compress() }
+                Button("Compress") { model.compress() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
                     .disabled(model.source == nil)
-            case .alreadySmall, .aboveLimit, .failed:
+            case .alreadySmall, .noText, .aboveLimit, .failed:
                 EmptyView()
             }
         }
@@ -183,16 +173,16 @@ struct CompressionView: View {
 }
 
 private func exactBytes(_ bytes: Int) -> String {
-    "\(bytes.formatted(.number.locale(Locale(identifier: "id_ID")))) byte"
+    "\(bytes.formatted(.number.locale(Locale(identifier: "en_US")))) bytes"
 }
 
 @MainActor
 private final class CompressionModel: ObservableObject {
     enum Stage {
         case ready
-        case working(imageMode: Bool)
+        case working
         case alreadySmall(Int)
-        case offerImageMode
+        case noText
         case result(CompressedPDF)
         case aboveLimit(Int)
         case failed(String)
@@ -202,19 +192,20 @@ private final class CompressionModel: ObservableObject {
     @Published private(set) var stage = Stage.ready
     @Published private(set) var saveFeedback: String?
     @Published var isDropTarget = false
-    @Published var confirmsImageMode = false
     @Published private var job: Task<Void, Never>?
 
     var isWorking: Bool { job != nil }
 
     var fileDetail: String {
-        guard let source else { return "PDF saja · satu berkas per proses" }
-        guard let size = try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return "Dokumen PDF" }
+        guard let source else { return "One file at a time" }
+        guard let size = try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return "PDF document" }
         return exactBytes(size)
     }
 
     func chooseFile() {
         let panel = NSOpenPanel()
+        panel.title = "Choose a PDF"
+        panel.prompt = "Choose"
         panel.allowedContentTypes = [.pdf]
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
@@ -228,12 +219,12 @@ private final class CompressionModel: ObservableObject {
         saveFeedback = nil
     }
 
-    func compress(imageMode: Bool = false) {
+    func compress() {
         guard let source, job == nil else { return }
-        stage = .working(imageMode: imageMode)
+        stage = .working
         saveFeedback = nil
         let worker = Task.detached(priority: .userInitiated) {
-            try PDFCompressor.compress(source, imageMode: imageMode)
+            try await PDFCompressor.compress(source)
         }
         job = Task {
             defer { job = nil }
@@ -247,13 +238,13 @@ private final class CompressionModel: ObservableObject {
                 switch outcome {
                 case .alreadyBelowLimit(let bytes): stage = .alreadySmall(bytes)
                 case .compressed(let pdf): stage = .result(pdf)
-                case .offerImageMode: stage = .offerImageMode
+                case .noText: stage = .noText
                 case .aboveLimit(let bytes): stage = .aboveLimit(bytes)
                 }
             } catch is CancellationError {
-                stage = imageMode ? .offerImageMode : .ready
+                stage = .ready
             } catch {
-                stage = .failed(error.localizedDescription)
+                stage = .failed((error as? PDFCompressionError)?.localizedDescription ?? "The local compression engine could not finish.")
             }
         }
     }
@@ -265,15 +256,17 @@ private final class CompressionModel: ObservableObject {
     func save(_ pdf: CompressedPDF) {
         guard let source else { return }
         let panel = NSSavePanel()
+        panel.title = "Save a PDF copy"
+        panel.prompt = "Save"
         panel.allowedContentTypes = [.pdf]
         panel.directoryURL = source.deletingLastPathComponent()
-        panel.nameFieldStringValue = "\(source.deletingPathExtension().lastPathComponent)-di-bawah-1MB.pdf"
+        panel.nameFieldStringValue = "\(source.deletingPathExtension().lastPathComponent)-under-1MB.pdf"
         if panel.runModal() == .OK, let destination = panel.url {
             do {
                 try PDFCompressor.save(pdf, to: destination, source: source)
-                saveFeedback = "Salinan tersimpan sebagai \(destination.lastPathComponent)."
+                saveFeedback = "Saved \(destination.lastPathComponent)."
             } catch {
-                saveFeedback = "Gagal menyimpan. \(error.localizedDescription)"
+                saveFeedback = (error as? PDFCompressionError)?.localizedDescription ?? "The copy could not be saved."
             }
         }
     }

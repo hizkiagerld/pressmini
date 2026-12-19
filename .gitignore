@@ -1,2 +1,5 @@
 /build/
+/*.[pP][dD][fF]
+/.venv/
+__pycache__/
 .DS_Store

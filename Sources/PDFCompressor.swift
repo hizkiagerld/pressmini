@@ -1,17 +1,15 @@
-import CoreGraphics
 import Foundation
 import PDFKit
 
 struct CompressedPDF: Sendable {
     let data: Data
     let originalBytes: Int
-    let isImageOnly: Bool
 }
 
 enum CompressionOutcome: Sendable {
     case alreadyBelowLimit(bytes: Int)
     case compressed(CompressedPDF)
-    case offerImageMode
+    case noText
     case aboveLimit(smallestBytes: Int)
 }
 
@@ -19,24 +17,27 @@ enum PDFCompressionError: LocalizedError {
     case unreadable
     case protected
     case interactive
-    case annotations
-    case renderFailed
+    case engineFailed
+    case verificationFailed
     case wouldReplaceOriginal
+    case saveFailed
 
     var errorDescription: String? {
         switch self {
         case .unreadable:
-            "Berkas ini tidak bisa dibuka sebagai PDF."
+            "This file could not be opened as a PDF."
         case .protected:
-            "PDF ini dilindungi. Pilih PDF yang bisa dibuka dan dicetak tanpa pembatasan."
+            "Choose an unprotected PDF."
         case .interactive:
-            "PDF ini berisi formulir interaktif atau tanda tangan digital. Pilih PDF biasa untuk uji ini."
-        case .annotations:
-            "Kompresi gambar bisa menghilangkan catatan atau markup pada PDF ini. Gunakan PDF tanpa markup untuk mode ini."
-        case .renderFailed:
-            "Salah satu halaman tidak bisa diubah menjadi gambar."
+            "This PDF contains an interactive form or digital signature. Choose a regular PDF."
+        case .engineFailed:
+            "The local compression engine could not process this PDF."
+        case .verificationFailed:
+            "The result did not pass the text or layout check."
         case .wouldReplaceOriginal:
-            "Pilih nama atau lokasi lain agar PDF asli tetap tersimpan."
+            "Choose a different name or location to keep the original PDF."
+        case .saveFailed:
+            "The copy could not be saved. Choose a writable location and try again."
         }
     }
 }
@@ -44,53 +45,59 @@ enum PDFCompressionError: LocalizedError {
 enum PDFCompressor {
     static let limit = 1_000_000
 
-    static func compress(_ url: URL, imageMode: Bool = false) throws -> CompressionOutcome {
-        let original = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard let document = PDFDocument(data: original) else {
+    private struct EngineReply: Decodable {
+        enum Status: String, Decodable {
+            case alreadySmall, compressed, noText, aboveLimit, protected, interactive
+        }
+
+        let status: Status
+        let bytes: Int?
+    }
+
+    static func compress(_ url: URL) async throws -> CompressionOutcome {
+        guard let original = try? Data(contentsOf: url),
+              let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
         }
         if document.isEncrypted || document.isLocked {
             throw PDFCompressionError.protected
         }
-        guard document.pageCount > 0, let source = document.documentRef else {
-            throw PDFCompressionError.unreadable
-        }
-        if original.count < limit {
-            return .alreadyBelowLimit(bytes: original.count)
-        }
-        if hasInteractiveForm(source) {
+
+        let fileManager = FileManager.default
+        let workingDirectory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fileManager.createDirectory(
+            at: workingDirectory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o700]
+        )
+        defer { try? fileManager.removeItem(at: workingDirectory) }
+
+        let input = workingDirectory.appendingPathComponent("Input.pdf")
+        let output = workingDirectory.appendingPathComponent("Output.pdf")
+        try original.write(to: input)
+        let reply = try await runEngine(input: input, output: output)
+        try Task.checkCancellation()
+
+        switch reply.status {
+        case .noText:
+            return .noText
+        case .protected:
+            throw PDFCompressionError.protected
+        case .interactive:
             throw PDFCompressionError.interactive
-        }
-
-        if !imageMode {
-            return try optimize(document, originalBytes: original.count)
-        }
-
-        for index in 0..<document.pageCount {
-            guard let page = document.page(at: index) else {
-                throw PDFCompressionError.unreadable
+        case .alreadySmall:
+            return .alreadyBelowLimit(bytes: original.count)
+        case .aboveLimit:
+            guard let bytes = reply.bytes else { throw PDFCompressionError.engineFailed }
+            return .aboveLimit(smallestBytes: bytes)
+        case .compressed:
+            guard let data = try? Data(contentsOf: output), data.count < limit,
+                  data.count == reply.bytes,
+                  let compressed = PDFDocument(data: data),
+                  preservesPageContent(from: document, in: compressed) else {
+                throw PDFCompressionError.verificationFailed
             }
-            if page.annotations.contains(where: { $0.type != "Link" }) {
-                throw PDFCompressionError.annotations
-            }
+            return .compressed(CompressedPDF(data: data, originalBytes: original.count))
         }
-        guard document.allowsPrinting else { throw PDFCompressionError.protected }
-
-        var smallestBytes = original.count
-        for profile in ImagePDFWriter.profiles {
-            try Task.checkCancellation()
-            let data = try autoreleasepool {
-                try ImagePDFWriter.render(source, profile: profile)
-            }
-            smallestBytes = min(smallestBytes, data.count)
-            if data.count < limit {
-                guard PDFDocument(data: data)?.pageCount == document.pageCount else {
-                    throw PDFCompressionError.renderFailed
-                }
-                return .compressed(CompressedPDF(data: data, originalBytes: original.count, isImageOnly: true))
-            }
-        }
-        return .aboveLimit(smallestBytes: smallestBytes)
     }
 
     static func save(_ pdf: CompressedPDF, to destination: URL, source: URL) throws {
@@ -101,36 +108,42 @@ enum PDFCompressor {
         guard resolvedSource != resolvedDestination, sourceID?.isEqual(destinationID) != true else {
             throw PDFCompressionError.wouldReplaceOriginal
         }
-        try pdf.data.write(to: destination, options: .atomic)
+        do {
+            try pdf.data.write(to: destination, options: .atomic)
+        } catch {
+            throw PDFCompressionError.saveFailed
+        }
     }
 
-    private static func optimize(_ document: PDFDocument, originalBytes: Int) throws -> CompressionOutcome {
-        let options: [[PDFDocumentWriteOption: Any]] = [
-            [:],
-            [.optimizeImagesForScreenOption: true],
-            [.saveImagesAsJPEGOption: true],
-            [.optimizeImagesForScreenOption: true, .saveImagesAsJPEGOption: true],
-        ]
-        for settings in options {
-            try Task.checkCancellation()
-            let candidate = autoreleasepool { () -> Data? in
-                guard let data = document.dataRepresentation(options: settings),
-                      data.count < limit,
-                      let output = PDFDocument(data: data),
-                      preservesPageContent(from: document, in: output) else { return nil }
-                return data
-            }
-            if let candidate {
-                return .compressed(CompressedPDF(data: candidate, originalBytes: originalBytes, isImageOnly: false))
+    private static func runEngine(input: URL, output: URL) async throws -> EngineReply {
+        guard let resources = Bundle.main.resourceURL else { throw PDFCompressionError.engineFailed }
+        let engine = resources.appendingPathComponent("Engine")
+        let process = Process()
+        let stdout = Pipe()
+        process.executableURL = engine.appendingPathComponent("Python/bin/python3")
+        process.arguments = ["-I", "-B", engine.appendingPathComponent("compress_pdf.py").path, input.path, output.path]
+        process.standardOutput = stdout
+        process.standardError = FileHandle.nullDevice
+        try Task.checkCancellation()
+        do {
+            try process.run()
+        } catch {
+            throw PDFCompressionError.engineFailed
+        }
+        defer {
+            if process.isRunning {
+                process.terminate()
+                process.waitUntilExit()
             }
         }
-        return .offerImageMode
-    }
-
-    private static func hasInteractiveForm(_ document: CGPDFDocument) -> Bool {
-        guard let catalog = document.catalog else { return false }
-        var form: CGPDFDictionaryRef?
-        return CGPDFDictionaryGetDictionary(catalog, "AcroForm", &form)
+        while process.isRunning {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard process.terminationStatus == 0,
+              let reply = try? JSONDecoder().decode(EngineReply.self, from: stdout.fileHandleForReading.readDataToEndOfFile()) else {
+            throw PDFCompressionError.engineFailed
+        }
+        return reply
     }
 
     private static func preservesPageContent(from original: PDFDocument, in output: PDFDocument) -> Bool {
@@ -139,9 +152,19 @@ enum PDFCompressor {
             guard let source = original.page(at: index), let saved = output.page(at: index),
                   source.string == saved.string,
                   source.rotation == saved.rotation,
-                  source.bounds(for: .cropBox) == saved.bounds(for: .cropBox),
+                  matches(source.bounds(for: .cropBox), saved.bounds(for: .cropBox)),
+                  matches(source.bounds(for: .mediaBox), saved.bounds(for: .mediaBox)),
                   source.annotations.map(\.type) == saved.annotations.map(\.type) else { return false }
         }
         return true
+    }
+
+    private static func matches(_ original: CGRect, _ copy: CGRect) -> Bool {
+        // Allow rounding when identical PDF coordinates are serialized by a different writer.
+        let tolerance = 0.000_001
+        return abs(original.minX - copy.minX) < tolerance
+            && abs(original.minY - copy.minY) < tolerance
+            && abs(original.width - copy.width) < tolerance
+            && abs(original.height - copy.height) < tolerance
     }
 }
