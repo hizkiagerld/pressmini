@@ -6,7 +6,7 @@ struct CompressedPDF: Sendable {
     let originalBytes: Int
 }
 
-enum CompressionOutcome: Sendable {
+enum PDFCompressionOutcome: Sendable {
     case alreadyBelowLimit(bytes: Int)
     case compressed(CompressedPDF)
     case noText
@@ -19,8 +19,6 @@ enum PDFCompressionError: LocalizedError {
     case interactive
     case engineFailed
     case verificationFailed
-    case wouldReplaceOriginal
-    case saveFailed
 
     var errorDescription: String? {
         switch self {
@@ -34,17 +32,11 @@ enum PDFCompressionError: LocalizedError {
             "The local compression engine could not process this PDF."
         case .verificationFailed:
             "The result did not pass the text or layout check."
-        case .wouldReplaceOriginal:
-            "Choose a different name or location to keep the original PDF."
-        case .saveFailed:
-            "The copy could not be saved. Choose a writable location and try again."
         }
     }
 }
 
 enum PDFCompressor {
-    static let limit = 1_000_000
-
     private struct EngineReply: Decodable {
         enum Status: String, Decodable {
             case alreadySmall, compressed, noText, aboveLimit, protected, interactive
@@ -54,7 +46,7 @@ enum PDFCompressor {
         let bytes: Int?
     }
 
-    static func compress(_ url: URL) async throws -> CompressionOutcome {
+    static func compress(_ url: URL) async throws -> PDFCompressionOutcome {
         guard let original = try? Data(contentsOf: url),
               let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
@@ -90,28 +82,13 @@ enum PDFCompressor {
             guard let bytes = reply.bytes else { throw PDFCompressionError.engineFailed }
             return .aboveLimit(smallestBytes: bytes)
         case .compressed:
-            guard let data = try? Data(contentsOf: output), data.count < limit,
+            guard let data = try? Data(contentsOf: output), data.count < CompressionFile.byteLimit,
                   data.count == reply.bytes,
                   let compressed = PDFDocument(data: data),
                   preservesPageContent(from: document, in: compressed) else {
                 throw PDFCompressionError.verificationFailed
             }
             return .compressed(CompressedPDF(data: data, originalBytes: original.count))
-        }
-    }
-
-    static func save(_ pdf: CompressedPDF, to destination: URL, source: URL) throws {
-        let resolvedSource = source.standardizedFileURL.resolvingSymlinksInPath()
-        let resolvedDestination = destination.standardizedFileURL.resolvingSymlinksInPath()
-        let sourceID = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        let destinationID = try? destination.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        guard resolvedSource != resolvedDestination, sourceID?.isEqual(destinationID) != true else {
-            throw PDFCompressionError.wouldReplaceOriginal
-        }
-        do {
-            try pdf.data.write(to: destination, options: .atomic)
-        } catch {
-            throw PDFCompressionError.saveFailed
         }
     }
 
