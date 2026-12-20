@@ -18,14 +18,14 @@ enum JPEGCompressionOutcome: Sendable {
 }
 
 private enum JPEGCompressionError: LocalizedError {
-    case inputTooLarge
+    case dimensionsTooLarge
     case invalidJPEG
     case encodingFailed
 
     var errorDescription: String? {
         switch self {
-        case .inputTooLarge:
-            "Use a JPEG no larger than 64 MiB and 48 megapixels."
+        case .dimensionsTooLarge:
+            "Choose a JPEG no larger than 48 megapixels."
         case .invalidJPEG:
             "The input could not be decoded as a complete JPEG."
         case .encodingFailed:
@@ -65,19 +65,12 @@ private func hasJPEGEndMarker(_ data: Data) -> Bool {
 }
 
 enum JPEGCompressor {
-    private static let inputByteLimit = 64 * 1_024 * 1_024
     private static let inputPixelLimit = 48_000_000
     private static let qualities = [0.95, 0.90, 0.84, 0.78, 0.72]
 
     static func compress(_ input: URL) throws -> JPEGCompressionOutcome {
         try Task.checkCancellation()
-        let values = try input.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard values.isRegularFile == true, let fileSize = values.fileSize else {
-            throw JPEGCompressionError.invalidJPEG
-        }
-        guard fileSize <= inputByteLimit else { throw JPEGCompressionError.inputTooLarge }
-        let original = try Data(contentsOf: input)
-        guard original.count <= inputByteLimit else { throw JPEGCompressionError.inputTooLarge }
+        let original = try CompressionFile.readInput(input)
         guard hasJPEGEndMarker(original),
               let source = CGImageSourceCreateWithData(original as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
@@ -87,7 +80,7 @@ enum JPEGCompressor {
               let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 else {
             throw JPEGCompressionError.invalidJPEG
         }
-        guard width <= inputPixelLimit / height else { throw JPEGCompressionError.inputTooLarge }
+        guard width <= inputPixelLimit / height else { throw JPEGCompressionError.dimensionsTooLarge }
 
         var edge = min(max(width, height), 5_000)
         let minimumEdge = min(edge, 1_600)

@@ -47,8 +47,8 @@ enum PDFCompressor {
     }
 
     static func compress(_ url: URL) async throws -> PDFCompressionOutcome {
-        guard let original = try? Data(contentsOf: url),
-              let document = PDFDocument(data: original), document.pageCount > 0 else {
+        let original = try CompressionFile.readInput(url)
+        guard let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
         }
         if document.isEncrypted || document.isLocked {

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
@@ -12,6 +13,21 @@ struct CompressionFile: Sendable {
     }
 
     static let byteLimit = 1_000_000
+    static let inputLimitMB = 20
+    static let inputByteLimit = inputLimitMB * 1_000_000
+    static let inputLimitMessage = "Choose a PDF, JPG, or JPEG that is \(inputLimitMB) MB or smaller."
+
+    enum InputError: LocalizedError {
+        case unreadable
+        case inputTooLarge
+
+        var errorDescription: String? {
+            switch self {
+            case .unreadable: "This file could not be opened for reading."
+            case .inputTooLarge: CompressionFile.inputLimitMessage
+            }
+        }
+    }
 
     let url: URL
     let format: Format
@@ -34,6 +50,33 @@ struct CompressionFile: Sendable {
             }
         }
         self.url = url
+    }
+
+    var size: Int? {
+        try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    }
+
+    static func readInput(_ url: URL) throws -> Data {
+        let descriptor = url.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        }
+        guard descriptor >= 0 else { throw InputError.unreadable }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+
+        var info = stat()
+        guard fstat(descriptor, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw InputError.unreadable
+        }
+        guard info.st_size <= inputByteLimit else { throw InputError.inputTooLarge }
+
+        // Bound the read even if the file grows after the size check.
+        guard let data = try? file.read(upToCount: inputByteLimit + 1) else {
+            throw InputError.unreadable
+        }
+        guard data.count <= inputByteLimit else { throw InputError.inputTooLarge }
+        return data
     }
 
     func saveCopy(_ data: Data, to destination: URL) throws {

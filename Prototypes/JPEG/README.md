@@ -43,6 +43,6 @@ build/jpeg-prototype/check-scan check "$sample_dir/scan.jpeg" "$sample_dir/scan-
 
 ## Pasfoto uji
 
-Pasfoto sintetis dibuat dengan ImageGen bawaan dan disimpan di `build/jpeg-prototype/pasfoto.JPG`.
+Pasfoto sintetis dibuat dengan ImageGen bawaan. Sampel lokalnya disimpan di `Sample PDF & JPEG/jpeg-prototype/pasfoto.JPG`.
 
 > Generate one photorealistic synthetic passport-style head-and-shoulders test portrait of a fictional adult. Straight-on framing, centered, neutral expression, even lighting, plain light gray background, dark collared shirt, portrait 3:4 aspect ratio. Include realistic fine hair, skin, and fabric texture for a JPEG compression benchmark. Use a high-resolution output if available. No text, borders, logos, documents, or watermarks.

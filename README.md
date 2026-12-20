@@ -2,6 +2,8 @@
 
 PressMini PDF is a macOS prototype for compressing one PDF or JPEG to **less than 1 MB**. It processes files on your Mac and saves a separate copy.
 
+The maximum input size for PDF, JPG, and JPEG is **20 MB (20,000,000 bytes)**. If a file is larger, the app shows a warning before compression.
+
 ## Compress a PDF
 
 1. Open `build/PressMini PDF.app` in Finder.
@@ -26,6 +28,14 @@ Text extraction is a practical check for an applicant tracking system (ATS). Eac
 4. Click **Done**, then **Save Copy…** to save the previewed image as a new JPG.
 
 If your JPEG is already below 1,000,000 bytes, you can use the original. The app tries several compression levels before reducing pixel dimensions. It shows the compressed size and dimensions so you can check the upload requirements.
+
+## Compress from Finder
+
+Open the built app once to register its bundled Finder Action Extension. In Finder, Control-click one PDF, JPG, or JPEG. Choose **Quick Actions → Compress with PressMini**. Finder hands the selected file to PressMini and compression starts. Review the result before clicking **Save Copy…**.
+
+If the action is missing from the menu, check **Quick Actions → Customize…** in Finder and enable **Compress with PressMini**.
+
+If you used the previous prototype, move `Compress with PressMini.workflow` out of `~/Library/Services` to remove its Automator menu item.
 
 ## Build locally
 
