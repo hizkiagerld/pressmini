@@ -2,7 +2,7 @@
 
 PressMini PDF is a macOS prototype for compressing one PDF or JPEG to **less than 1 MB**. It processes files on your Mac and saves a separate copy.
 
-The maximum input size for PDF, JPG, and JPEG is **20 MB (20,000,000 bytes)**. If a file is larger, the app shows a warning before compression.
+The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,000,000 bytes)** for JPG and JPEG. If a file exceeds its format's limit, the app shows a warning before compression.
 
 ## Compress a PDF
 

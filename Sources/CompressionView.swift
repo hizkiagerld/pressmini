@@ -36,7 +36,7 @@ struct CompressionView: View {
                 Text("PDF, JPG, or JPEG · Under 1 MB")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Text("Maximum input size: \(CompressionFile.inputLimitMB) MB")
+                Text("Maximum input: PDF \(CompressionFile.Format.pdf.inputLimitMB) MB · JPG/JPEG \(CompressionFile.Format.jpeg.inputLimitMB) MB")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -128,15 +128,15 @@ struct CompressionView: View {
                     : "The smallest version that retained the original text was \(exactBytes(bytes)).",
                 icon: "exclamationmark.circle.fill", color: .orange
             )
-        case .inputTooLarge:
+        case .inputTooLarge(let format):
             note(
-                "File exceeds \(CompressionFile.inputLimitMB) MB",
-                detail: CompressionFile.inputLimitMessage,
+                "\(format.label) exceeds \(format.inputLimitMB) MB",
+                detail: format.inputLimitMessage,
                 icon: "exclamationmark.triangle.fill",
                 color: .orange
             )
-        case .failed(let message):
-            note("Could not process this \(model.source?.format.label ?? "file")", detail: message, icon: "exclamationmark.circle.fill", color: .orange)
+        case .failed(let title, let detail):
+            note(title, detail: detail, icon: "exclamationmark.circle.fill", color: .orange)
         }
 
         if let message = model.saveFeedback {
@@ -206,8 +206,8 @@ private final class CompressionModel: ObservableObject {
         case pdfResult(CompressedPDF)
         case jpegResult(CompressedJPEG)
         case aboveLimit(Int)
-        case inputTooLarge
-        case failed(String)
+        case inputTooLarge(CompressionFile.Format)
+        case failed(title: String, detail: String)
     }
 
     @Published private(set) var source: CompressionFile?
@@ -247,7 +247,7 @@ private final class CompressionModel: ObservableObject {
     func select(_ url: URL) -> Bool {
         guard !isWorking, let file = CompressionFile(url) else { return false }
         source = file
-        stage = (file.size ?? 0) > CompressionFile.inputByteLimit ? .inputTooLarge : .ready
+        stage = (file.size ?? 0) > file.format.inputByteLimit ? .inputTooLarge(file.format) : .ready
         saveFeedback = nil
         return true
     }
@@ -293,10 +293,12 @@ private final class CompressionModel: ObservableObject {
                 stage = outcome
             } catch is CancellationError {
                 stage = .ready
-            } catch CompressionFile.InputError.inputTooLarge {
-                stage = .inputTooLarge
+            } catch CompressionFile.InputError.inputTooLarge(let format) {
+                stage = .inputTooLarge(format)
+            } catch let error as PDFCompressionError {
+                stage = .failed(title: error.title, detail: error.localizedDescription)
             } catch {
-                stage = .failed(error.localizedDescription)
+                stage = .failed(title: "Could not process this \(source.format.label)", detail: error.localizedDescription)
             }
         }
     }

@@ -70,7 +70,7 @@ enum JPEGCompressor {
 
     static func compress(_ input: URL) throws -> JPEGCompressionOutcome {
         try Task.checkCancellation()
-        let original = try CompressionFile.readInput(input)
+        let original = try CompressionFile.readInput(input, as: .jpeg)
         guard hasJPEGEndMarker(original),
               let source = CGImageSourceCreateWithData(original as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
