@@ -31,7 +31,9 @@ If your JPEG is already below 1,000,000 bytes, you can use the original. The app
 
 ## Compress from Finder
 
-Open the built app once to register its bundled Finder Action Extension. In Finder, Control-click one PDF, JPG, or JPEG. Choose **Quick Actions → Compress with PressMini**. Finder hands the selected file to PressMini and compression starts. Review the result before clicking **Save Copy…**.
+Open the built app once to register its bundled Finder Action Extension. In Finder, Control-click one PDF, JPG, or JPEG. Choose **Quick Actions → Compress with PressMini**.
+
+The action runs in the background and saves a copy under 1 MB in the source folder. For example, `report.pdf` becomes `report_compressed.pdf`. If that name already exists, the action uses a numbered name such as `report (2)_compressed.pdf`. A file already under 1 MB is copied as-is. If the file cannot reach the target within the compression limits, the action creates no copy.
 
 If the action is missing from the menu, check **Quick Actions → Customize…** in Finder and enable **Compress with PressMini**.
 

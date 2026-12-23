@@ -12,7 +12,7 @@ struct CompressedJPEG: Sendable {
 }
 
 enum JPEGCompressionOutcome: Sendable {
-    case alreadyBelowLimit(bytes: Int)
+    case alreadyBelowLimit(Data)
     case compressed(CompressedJPEG)
     case aboveLimit(smallestBytes: Int)
 }
@@ -102,7 +102,7 @@ enum JPEGCompressor {
             }
             try Task.checkCancellation()
             if original.count < CompressionFile.byteLimit {
-                return .alreadyBelowLimit(bytes: original.count)
+                return .alreadyBelowLimit(original)
             }
 
             for quality in qualities {

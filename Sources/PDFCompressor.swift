@@ -8,7 +8,7 @@ struct CompressedPDF: Sendable {
 }
 
 enum PDFCompressionOutcome: Sendable {
-    case alreadyBelowLimit(bytes: Int)
+    case alreadyBelowLimit(Data)
     case compressed(CompressedPDF)
     case noText
     case aboveLimit(smallestBytes: Int)
@@ -67,7 +67,10 @@ enum PDFCompressor {
         let diagnostic: String?
     }
 
-    static func compress(_ url: URL) async throws -> PDFCompressionOutcome {
+    static func compress(
+        _ url: URL,
+        engineDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("Engine", isDirectory: true)
+    ) async throws -> PDFCompressionOutcome {
         let original = try CompressionFile.readInput(url, as: .pdf)
         guard let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
@@ -87,7 +90,7 @@ enum PDFCompressor {
         let input = workingDirectory.appendingPathComponent("Input.pdf")
         let output = workingDirectory.appendingPathComponent("Output.pdf")
         try original.write(to: input)
-        let reply = try await runEngine(input: input, output: output)
+        let reply = try await runEngine(input: input, output: output, engineDirectory: engineDirectory)
         try Task.checkCancellation()
 
         switch reply.status {
@@ -104,7 +107,7 @@ enum PDFCompressor {
             logger.error("Engine verification rejected a candidate below the size limit.")
             throw PDFCompressionError.verificationFailed
         case .alreadySmall:
-            return .alreadyBelowLimit(bytes: original.count)
+            return .alreadyBelowLimit(original)
         case .aboveLimit:
             guard let bytes = reply.bytes else { throw PDFCompressionError.engineFailed }
             return .aboveLimit(smallestBytes: bytes)
@@ -120,9 +123,8 @@ enum PDFCompressor {
         }
     }
 
-    private static func runEngine(input: URL, output: URL) async throws -> EngineReply {
-        guard let resources = Bundle.main.resourceURL else { throw PDFCompressionError.engineFailed }
-        let engine = resources.appendingPathComponent("Engine")
+    private static func runEngine(input: URL, output: URL, engineDirectory: URL?) async throws -> EngineReply {
+        guard let engine = engineDirectory else { throw PDFCompressionError.engineFailed }
         let process = Process()
         let stdout = Pipe()
         process.executableURL = engine.appendingPathComponent("Python/bin/python3")

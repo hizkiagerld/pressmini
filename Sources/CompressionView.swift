@@ -268,14 +268,14 @@ private final class CompressionModel: ObservableObject {
             switch source.format {
             case .pdf:
                 switch try await PDFCompressor.compress(source.url) {
-                case .alreadyBelowLimit(let bytes): return .alreadySmall(bytes)
+                case .alreadyBelowLimit(let data): return .alreadySmall(data.count)
                 case .compressed(let pdf): return .pdfResult(pdf)
                 case .noText: return .noText
                 case .aboveLimit(let bytes): return .aboveLimit(bytes)
                 }
             case .jpeg:
                 switch try JPEGCompressor.compress(source.url) {
-                case .alreadyBelowLimit(let bytes): return .alreadySmall(bytes)
+                case .alreadyBelowLimit(let data): return .alreadySmall(data.count)
                 case .compressed(let jpeg): return .jpegResult(jpeg)
                 case .aboveLimit(let bytes): return .aboveLimit(bytes)
                 }
