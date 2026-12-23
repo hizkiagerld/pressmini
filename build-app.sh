@@ -6,10 +6,15 @@ app_path="$PWD/build/PressMini PDF.app"
 module_cache="$PWD/build/module-cache"
 architecture="$(uname -m)"
 engine_path="$app_path/Contents/Resources/Engine"
+action_path="$app_path/Contents/PlugIns/PressMiniFinderAction.appex"
+worker_path="$app_path/Contents/Helpers/PressMini Finder Worker.app"
 python_command="${PRESSMINI_PYTHON:-python3}"
 
-mkdir -p "$app_path/Contents/MacOS" "$module_cache" "$engine_path"
+mkdir -p "$app_path/Contents/MacOS" "$module_cache" "$engine_path" \
+    "$action_path/Contents/MacOS" "$worker_path/Contents/MacOS"
 cp Info.plist "$app_path/Contents/Info.plist"
+cp FinderAction/Info.plist "$action_path/Contents/Info.plist"
+cp FinderAction/WorkerInfo.plist "$worker_path/Contents/Info.plist"
 cp Engine/compress_pdf.py "$engine_path/compress_pdf.py"
 "$python_command" -B Engine/bundle_runtime.py "$engine_path/Python"
 "$engine_path/Python/bin/python3" -I -B -c 'import PIL.Image, pypdf'
@@ -19,5 +24,21 @@ xcrun --sdk macosx swiftc \
     -module-cache-path "$module_cache" -module-name PressMiniPDF \
     Sources/*.swift -o "$app_path/Contents/MacOS/PressMiniPDF"
 
-codesign --force --deep --sign - "$app_path"
+xcrun --sdk macosx swiftc \
+    -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
+    -application-extension -parse-as-library -module-cache-path "$module_cache" \
+    -module-name PressMiniFinderAction -Xlinker -e -Xlinker _NSExtensionMain \
+    FinderAction/ActionRequestHandler.swift Sources/CompressionFile.swift \
+    -o "$action_path/Contents/MacOS/PressMiniFinderAction"
+
+xcrun --sdk macosx swiftc \
+    -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
+    -module-cache-path "$module_cache" -module-name PressMiniFinderWorker \
+    FinderAction/FinderWorker.swift Sources/CompressionFile.swift \
+    Sources/PDFCompressor.swift Sources/JPEGCompressor.swift \
+    -o "$worker_path/Contents/MacOS/PressMiniFinderWorker"
+
+codesign --force --sign - --entitlements FinderAction/FinderAction.entitlements "$action_path"
+codesign --force --sign - "$worker_path"
+codesign --force --sign - "$app_path"
 echo "$app_path"

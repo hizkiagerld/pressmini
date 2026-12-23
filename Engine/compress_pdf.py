@@ -10,6 +10,7 @@ import zlib
 
 from PIL import Image
 from pypdf import PdfReader, PdfWriter, Transformation
+from pypdf.errors import PyPdfError
 from pypdf.generic import (
     ArrayObject, ContentStream, DictionaryObject, EncodedStreamObject, IndirectObject,
     NameObject, NumberObject,
@@ -19,12 +20,28 @@ from pypdf.generic import (
 LIMIT = 1_000_000
 PROFILES = (
     (1600, 85), (1250, 79), (1000, 73), (800, 67),
-    (650, 61), (530, 55), (440, 49), (360, 44),
+    (650, 61), (530, 55), (440, 49), (410, 48), (360, 44),
 )
 PHOTO_PROFILES = (
     (1600, 89), (1250, 86), (1050, 83), (920, 80), (850, 78),
     (800, 77), (760, 75), (700, 72), (640, 68), (570, 64), (500, 60),
 )
+
+
+class UnresolvedPDFReference(ValueError):
+    """A reference points to an object the reader could not find."""
+
+
+def remove_missing_optional_references(root):
+    names = root.get("/Names")
+    if isinstance(names, IndirectObject):
+        names = names.get_object()
+    # These catalog entries can be omitted when their target objects are missing.
+    for dictionary, key in ((root, "/Outlines"), (names, "/JavaScript")):
+        if isinstance(dictionary, DictionaryObject):
+            ref = dictionary.get(key)
+            if isinstance(ref, IndirectObject) and ref.get_object() is None:
+                del dictionary[key]
 
 
 def pdf_objects(root):
@@ -40,7 +57,7 @@ def pdf_objects(root):
             seen.add(key)
             obj = obj.get_object()
             if obj is None:
-                raise ValueError("The PDF has an unresolved object reference.")
+                raise UnresolvedPDFReference("The PDF has an unresolved object reference.")
         if isinstance(obj, DictionaryObject):
             yield obj
             pending.extend(obj.values())
@@ -268,13 +285,13 @@ def page_content(reader):
 
 
 def verifies(candidate, original):
-    verified = PdfReader(BytesIO(candidate))
-    if page_content(verified) != original:
-        return False
     try:
+        verified = PdfReader(BytesIO(candidate))
+        if page_content(verified) != original:
+            return False
         for _ in pdf_objects(verified.trailer.raw_get("/Root")):
             pass
-    except ValueError:
+    except (PyPdfError, UnresolvedPDFReference):
         return False
     return True
 
@@ -300,19 +317,28 @@ def sharpen_photo(document, original, images, profile, baseline):
 
 
 def compress(source, destination):
-    document = PdfReader(source)
-    if document.is_encrypted:
-        return {"status": "protected"}
-    if "/AcroForm" in document.root_object:
-        return {"status": "interactive"}
-    original = page_content(document)
-    if not any(text.strip() for text, _ in original):
-        return {"status": "noText"}
-    original_size = source.stat().st_size
-    if original_size < LIMIT:
-        return {"status": "alreadySmall", "bytes": original_size}
+    try:
+        document = PdfReader(source)
+        if document.is_encrypted:
+            return {"status": "protected"}
+        if "/AcroForm" in document.root_object:
+            return {"status": "interactive"}
+        original = page_content(document)
+        if not any(text.strip() for text, _ in original):
+            return {"status": "noText"}
+        original_size = source.stat().st_size
+        if original_size < LIMIT:
+            return {"status": "alreadySmall", "bytes": original_size}
+
+        remove_missing_optional_references(document.root_object)
+        # Check the source graph before cloning can turn missing references into nulls.
+        for _ in pdf_objects(document.trailer.raw_get("/Root")):
+            pass
+    except (PyPdfError, UnresolvedPDFReference) as error:
+        return {"status": "invalidStructure", "diagnostic": type(error).__name__}
 
     smallest = original_size
+    rejected_under_limit = False
     images = None
     for profile in (None, *PROFILES):
         if profile is not None and images is None:
@@ -323,6 +349,7 @@ def compress(source, destination):
         if len(candidate) >= smallest:
             continue
         if not verifies(candidate, original):
+            rejected_under_limit |= len(candidate) < LIMIT
             continue
         smallest = len(candidate)
         if smallest < LIMIT:
@@ -330,6 +357,8 @@ def compress(source, destination):
                 candidate = sharpen_photo(document, original, images, profile, candidate)
             destination.write_bytes(candidate)
             return {"status": "compressed", "bytes": len(candidate)}
+    if rejected_under_limit:
+        return {"status": "verificationFailed"}
     return {"status": "aboveLimit", "bytes": smallest}
 
 

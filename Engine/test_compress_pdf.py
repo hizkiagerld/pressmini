@@ -3,11 +3,12 @@ from pathlib import Path
 import random
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from PIL import ImageCms
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
-    ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, NumberObject,
+    ArrayObject, DecodedStreamObject, DictionaryObject, IndirectObject, NameObject, NumberObject,
 )
 
 from compress_pdf import (
@@ -103,6 +104,90 @@ class CompressionTests(unittest.TestCase):
 
             self.assertEqual(compress(source, copy)["status"], "noText")
             self.assertFalse(copy.exists())
+
+    def test_keeps_no_text_result_when_an_image_only_pdf_has_a_missing_index(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            copy = Path(directory) / "copy.pdf"
+            sample_pdf(source, with_text=False)
+            writer = PdfWriter(clone_from=source)
+            writer.root_object[NameObject("/StructTreeRoot")] = DictionaryObject({
+                NameObject("/IDTree"): IndirectObject(10000, 0, writer),
+            })
+            writer.write(source)
+
+            self.assertEqual(compress(source, copy), {"status": "noText"})
+            self.assertFalse(copy.exists())
+
+    def test_repairs_missing_optional_references_and_keeps_named_destinations(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            copy = Path(directory) / "copy.pdf"
+            sample_pdf(source, with_text=True)
+            writer = PdfWriter(clone_from=source)
+            writer.add_named_destination("First page", 0)
+            writer.root_object[NameObject("/Outlines")] = IndirectObject(10000, 0, writer)
+            names = writer.root_object["/Names"]
+            names[NameObject("/JavaScript")] = IndirectObject(10001, 0, writer)
+            writer.write(source)
+            original_bytes = source.read_bytes()
+
+            result = compress(source, copy)
+
+            self.assertEqual(result["status"], "compressed")
+            self.assertLess(copy.stat().st_size, LIMIT)
+            self.assertEqual(source.read_bytes(), original_bytes)
+            compressed = PdfReader(copy)
+            self.assertEqual(page_content(PdfReader(source)), page_content(compressed))
+            self.assertNotIn("/Outlines", compressed.root_object)
+            self.assertNotIn("/JavaScript", compressed.root_object["/Names"])
+            self.assertEqual(compressed.get_destination_page_number(compressed.named_destinations["First page"]), 0)
+
+    def test_keeps_valid_bookmarks_when_an_optional_reference_is_missing(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            copy = Path(directory) / "copy.pdf"
+            sample_pdf(source, with_text=True)
+            writer = PdfWriter(clone_from=source)
+            writer.add_outline_item("First page", 0)
+            writer.root_object[NameObject("/Names")] = DictionaryObject({
+                NameObject("/JavaScript"): IndirectObject(10000, 0, writer),
+            })
+            writer.write(source)
+
+            self.assertEqual(compress(source, copy)["status"], "compressed")
+            self.assertEqual(PdfReader(copy).outline[0].title, "First page")
+
+    def test_rejects_missing_page_resource_even_if_a_bookmark_references_it(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            copy = Path(directory) / "copy.pdf"
+            sample_pdf(source, with_text=True)
+            writer = PdfWriter(clone_from=source)
+            missing = IndirectObject(10000, 0, writer)
+            writer.root_object[NameObject("/Outlines")] = missing
+            writer.pages[0]["/Resources"]["/Font"][NameObject("/F1")] = missing
+            writer.write(source)
+
+            self.assertEqual(compress(source, copy), {
+                "status": "invalidStructure",
+                "diagnostic": "UnresolvedPDFReference",
+            })
+            self.assertFalse(copy.exists())
+
+    def test_distinguishes_rejected_candidate_from_a_result_above_the_size_limit(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            copy = Path(directory) / "copy.pdf"
+            sample_pdf(source, with_text=True)
+
+            with patch("compress_pdf.verifies", return_value=False):
+                self.assertEqual(compress(source, copy), {"status": "verificationFailed"})
+                self.assertFalse(copy.exists())
+
+            with patch("compress_pdf.LIMIT", 1):
+                self.assertEqual(compress(source, copy)["status"], "aboveLimit")
+                self.assertFalse(copy.exists())
 
     def test_uses_remaining_budget_for_the_prominent_first_page_photo(self):
         with TemporaryDirectory() as directory:

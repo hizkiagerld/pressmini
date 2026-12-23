@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PDFKit
 
 struct CompressedPDF: Sendable {
@@ -6,8 +7,8 @@ struct CompressedPDF: Sendable {
     let originalBytes: Int
 }
 
-enum CompressionOutcome: Sendable {
-    case alreadyBelowLimit(bytes: Int)
+enum PDFCompressionOutcome: Sendable {
+    case alreadyBelowLimit(Data)
     case compressed(CompressedPDF)
     case noText
     case aboveLimit(smallestBytes: Int)
@@ -17,10 +18,22 @@ enum PDFCompressionError: LocalizedError {
     case unreadable
     case protected
     case interactive
+    case invalidStructure
     case engineFailed
     case verificationFailed
-    case wouldReplaceOriginal
-    case saveFailed
+
+    var title: String {
+        switch self {
+        case .invalidStructure:
+            "Could not read the PDF structure"
+        case .engineFailed:
+            "PDF compression engine failed"
+        case .verificationFailed:
+            "Could not verify the compressed PDF"
+        default:
+            "Could not process this PDF"
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -30,33 +43,36 @@ enum PDFCompressionError: LocalizedError {
             "Choose an unprotected PDF."
         case .interactive:
             "This PDF contains an interactive form or digital signature. Choose a regular PDF."
+        case .invalidStructure:
+            "PressMini could not read the PDF’s internal structure. Export a fresh copy from the source document and try again."
         case .engineFailed:
-            "The local compression engine could not process this PDF."
+            "The local compression engine did not finish successfully."
         case .verificationFailed:
             "The result did not pass the text or layout check."
-        case .wouldReplaceOriginal:
-            "Choose a different name or location to keep the original PDF."
-        case .saveFailed:
-            "The copy could not be saved. Choose a writable location and try again."
         }
     }
 }
 
 enum PDFCompressor {
-    static let limit = 1_000_000
+    private static let logger = Logger(subsystem: "local.pressmini.pdf", category: "PDFCompression")
 
     private struct EngineReply: Decodable {
         enum Status: String, Decodable {
             case alreadySmall, compressed, noText, aboveLimit, protected, interactive
+            case invalidStructure, verificationFailed
         }
 
         let status: Status
         let bytes: Int?
+        let diagnostic: String?
     }
 
-    static func compress(_ url: URL) async throws -> CompressionOutcome {
-        guard let original = try? Data(contentsOf: url),
-              let document = PDFDocument(data: original), document.pageCount > 0 else {
+    static func compress(
+        _ url: URL,
+        engineDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("Engine", isDirectory: true)
+    ) async throws -> PDFCompressionOutcome {
+        let original = try CompressionFile.readInput(url, as: .pdf)
+        guard let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
         }
         if document.isEncrypted || document.isLocked {
@@ -74,7 +90,7 @@ enum PDFCompressor {
         let input = workingDirectory.appendingPathComponent("Input.pdf")
         let output = workingDirectory.appendingPathComponent("Output.pdf")
         try original.write(to: input)
-        let reply = try await runEngine(input: input, output: output)
+        let reply = try await runEngine(input: input, output: output, engineDirectory: engineDirectory)
         try Task.checkCancellation()
 
         switch reply.status {
@@ -84,40 +100,31 @@ enum PDFCompressor {
             throw PDFCompressionError.protected
         case .interactive:
             throw PDFCompressionError.interactive
+        case .invalidStructure:
+            logger.error("Input PDF structure check failed: \(reply.diagnostic ?? "unknown", privacy: .public)")
+            throw PDFCompressionError.invalidStructure
+        case .verificationFailed:
+            logger.error("Engine verification rejected a candidate below the size limit.")
+            throw PDFCompressionError.verificationFailed
         case .alreadySmall:
-            return .alreadyBelowLimit(bytes: original.count)
+            return .alreadyBelowLimit(original)
         case .aboveLimit:
             guard let bytes = reply.bytes else { throw PDFCompressionError.engineFailed }
             return .aboveLimit(smallestBytes: bytes)
         case .compressed:
-            guard let data = try? Data(contentsOf: output), data.count < limit,
+            guard let data = try? Data(contentsOf: output), data.count < CompressionFile.byteLimit,
                   data.count == reply.bytes,
                   let compressed = PDFDocument(data: data),
                   preservesPageContent(from: document, in: compressed) else {
+                logger.error("The compressed output failed the size or PDFKit content check.")
                 throw PDFCompressionError.verificationFailed
             }
             return .compressed(CompressedPDF(data: data, originalBytes: original.count))
         }
     }
 
-    static func save(_ pdf: CompressedPDF, to destination: URL, source: URL) throws {
-        let resolvedSource = source.standardizedFileURL.resolvingSymlinksInPath()
-        let resolvedDestination = destination.standardizedFileURL.resolvingSymlinksInPath()
-        let sourceID = try? source.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        let destinationID = try? destination.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        guard resolvedSource != resolvedDestination, sourceID?.isEqual(destinationID) != true else {
-            throw PDFCompressionError.wouldReplaceOriginal
-        }
-        do {
-            try pdf.data.write(to: destination, options: .atomic)
-        } catch {
-            throw PDFCompressionError.saveFailed
-        }
-    }
-
-    private static func runEngine(input: URL, output: URL) async throws -> EngineReply {
-        guard let resources = Bundle.main.resourceURL else { throw PDFCompressionError.engineFailed }
-        let engine = resources.appendingPathComponent("Engine")
+    private static func runEngine(input: URL, output: URL, engineDirectory: URL?) async throws -> EngineReply {
+        guard let engine = engineDirectory else { throw PDFCompressionError.engineFailed }
         let process = Process()
         let stdout = Pipe()
         process.executableURL = engine.appendingPathComponent("Python/bin/python3")
@@ -128,6 +135,7 @@ enum PDFCompressor {
         do {
             try process.run()
         } catch {
+            logger.error("Could not launch the PDF engine: \(error.localizedDescription, privacy: .private)")
             throw PDFCompressionError.engineFailed
         }
         defer {
@@ -139,8 +147,12 @@ enum PDFCompressor {
         while process.isRunning {
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard process.terminationStatus == 0,
-              let reply = try? JSONDecoder().decode(EngineReply.self, from: stdout.fileHandleForReading.readDataToEndOfFile()) else {
+        guard process.terminationStatus == 0 else {
+            logger.error("PDF engine exited with status \(process.terminationStatus, privacy: .public).")
+            throw PDFCompressionError.engineFailed
+        }
+        guard let reply = try? JSONDecoder().decode(EngineReply.self, from: stdout.fileHandleForReading.readDataToEndOfFile()) else {
+            logger.error("PDF engine returned an invalid response.")
             throw PDFCompressionError.engineFailed
         }
         return reply

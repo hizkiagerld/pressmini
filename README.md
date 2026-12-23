@@ -1,11 +1,13 @@
 # PressMini PDF
 
-PressMini PDF is a macOS prototype for compressing one PDF to **less than 1 MB** while keeping its original text selectable. It processes documents on your Mac and saves a separate copy.
+PressMini PDF is a macOS prototype for compressing one PDF or JPEG to **less than 1 MB**. It processes files on your Mac and saves a separate copy.
+
+The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,000,000 bytes)** for JPG and JPEG. If a file exceeds its format's limit, the app shows a warning before compression.
 
 ## Compress a PDF
 
 1. Open `build/PressMini PDF.app` in Finder.
-2. Choose a PDF or drop one into the window.
+2. Click **Choose File…** to select a PDF, or drop one into the window.
 3. Click **Compress**.
 4. If the app verifies a result under 1 MB, click **Save Copy…**.
 5. Open the copy in Preview to check the images and select a line of text before uploading.
@@ -18,6 +20,25 @@ If the source has no selectable text, export a text-based PDF from the original 
 
 Text extraction is a practical check for an applicant tracking system (ATS). Each system can interpret a document's layout differently.
 
+## Compress a JPG or JPEG
+
+1. Click **Choose File…** to select a JPG or JPEG, or drop one into the window.
+2. Click **Compress**.
+3. When a result is available, click **Preview JPEG…** to inspect it. Use **100%** or **200%** to read small text.
+4. Click **Done**, then **Save Copy…** to save the previewed image as a new JPG.
+
+If your JPEG is already below 1,000,000 bytes, you can use the original. The app tries several compression levels before reducing pixel dimensions. It shows the compressed size and dimensions so you can check the upload requirements.
+
+## Compress from Finder
+
+Open the built app once to register its bundled Finder Action Extension. In Finder, Control-click one PDF, JPG, or JPEG. Choose **Quick Actions → Compress with PressMini**.
+
+The action runs in the background and saves a copy under 1 MB in the source folder. For example, `report.pdf` becomes `report_compressed.pdf`. If that name already exists, the action uses a numbered name such as `report (2)_compressed.pdf`. A file already under 1 MB is copied as-is. If the file cannot reach the target within the compression limits, the action creates no copy.
+
+If the action is missing from the menu, check **Quick Actions → Customize…** in Finder and enable **Compress with PressMini**.
+
+If you used the previous prototype, move `Compress with PressMini.workflow` out of `~/Library/Services` to remove its Automator menu item.
+
 ## Build locally
 
 Use macOS 14 or later, Xcode Command Line Tools, and a standalone macOS CPython 3.12 installation. Create a virtual environment from that Python in the project directory.
@@ -29,7 +50,7 @@ PRESSMINI_PYTHON=.venv/bin/python bash build-app.sh
 open "build/PressMini PDF.app"
 ```
 
-The app bundles the local PDF engine and its Python dependencies. It needs no network connection to compress a file. SwiftUI handles the interface, pypdf and Pillow compress the images, and PDFKit independently checks the output.
+The app bundles the local PDF engine and its Python dependencies. It needs no network connection to compress a file. SwiftUI handles the interface. For PDFs, pypdf and Pillow compress the embedded images, and PDFKit independently checks the output. For standalone JPEGs, Image I/O compresses and decodes the result for preview.
 
 To run the compression regression tests, use the same virtual environment.
 

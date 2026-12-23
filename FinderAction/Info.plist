@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Compress with PressMini</string>
+    <key>CFBundleExecutable</key>
+    <string>PressMiniFinderAction</string>
+    <key>CFBundleIdentifier</key>
+    <string>local.pressmini.pdf.action-extension</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Compress with PressMini</string>
+    <key>CFBundlePackageType</key>
+    <string>XPC!</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1</string>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>NSExtension</key>
+    <dict>
+        <key>NSExtensionAttributes</key>
+        <dict>
+            <key>NSExtensionActivationRule</key>
+            <string>extensionItems.@count == 1 AND SUBQUERY(
+                extensionItems, $item,
+                $item.attachments.@count == 1 AND SUBQUERY(
+                    $item.attachments, $attachment,
+                    ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" OR
+                    ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.jpeg"
+                ).@count == 1
+            ).@count == 1</string>
+            <key>NSExtensionServiceAllowsFinderPreviewItem</key>
+            <true/>
+            <key>NSExtensionServiceFinderPreviewLabel</key>
+            <string>Compress with PressMini</string>
+            <key>NSExtensionServiceRoleType</key>
+            <string>NSExtensionServiceRoleTypeViewer</string>
+        </dict>
+        <key>NSExtensionPointIdentifier</key>
+        <string>com.apple.services</string>
+        <key>NSExtensionPrincipalClass</key>
+        <string>PressMiniActionRequestHandler</string>
+    </dict>
+</dict>
+</plist>
