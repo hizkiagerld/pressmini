@@ -1,5 +1,4 @@
 import AppKit
-import Darwin
 
 @main
 @MainActor
@@ -18,8 +17,8 @@ final class FinderWorker: NSObject, NSApplicationDelegate {
                     throw WorkerError.invalidSelection
                 }
                 let worker = Task.detached(priority: .userInitiated) {
-                    let data = try await Self.compress(file)
-                    try Self.save(data, for: file)
+                    let contents = try await Self.compress(file)
+                    try file.saveCompressedCopy(contents)
                 }
                 try await worker.value
             } catch {
@@ -34,7 +33,7 @@ final class FinderWorker: NSObject, NSApplicationDelegate {
         }
     }
 
-    nonisolated private static func compress(_ file: CompressionFile) async throws -> Data {
+    nonisolated private static func compress(_ file: CompressionFile) async throws -> CompressionFile.Contents {
         switch file.format {
         case .pdf:
             let engine = Bundle.main.bundleURL
@@ -42,46 +41,17 @@ final class FinderWorker: NSObject, NSApplicationDelegate {
                 .deletingLastPathComponent() // App's Contents
                 .appendingPathComponent("Resources/Engine", isDirectory: true)
             switch try await PDFCompressor.compress(file.url, engineDirectory: engine) {
-            case .compressed(let pdf): return pdf.data
-            case .alreadyBelowLimit(let data): return data
+            case .compressed(let pdf): return pdf.contents
+            case .alreadyBelowLimit(let contents): return contents
             case .noText: throw WorkerError.noText
             case .aboveLimit(let bytes): throw WorkerError.aboveLimit(bytes)
             }
         case .jpeg:
             switch try JPEGCompressor.compress(file.url) {
-            case .compressed(let jpeg): return jpeg.data
-            case .alreadyBelowLimit(let data): return data
+            case .compressed(let jpeg): return jpeg.contents
+            case .alreadyBelowLimit(let contents): return contents
             case .aboveLimit(let bytes): throw WorkerError.aboveLimit(bytes)
             }
-        }
-    }
-
-    nonisolated private static func save(_ data: Data, for source: CompressionFile) throws {
-        let fileManager = FileManager.default
-        let stagingDirectory = try fileManager.url(
-            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: source.url, create: true
-        )
-        defer { try? fileManager.removeItem(at: stagingDirectory) }
-        let staged = stagingDirectory.appendingPathComponent("Output")
-        try data.write(to: staged)
-
-        let directory = source.url.deletingLastPathComponent()
-        let base = source.url.deletingPathExtension().lastPathComponent
-        let originalExtension = source.url.pathExtension
-        let fileExtension = originalExtension.isEmpty ? source.format.copyExtension : originalExtension
-        for copy in 1... {
-            let name = copy == 1 ? "\(base)_compressed" : "\(base) (\(copy))_compressed"
-            let destination = directory.appendingPathComponent(name).appendingPathExtension(fileExtension)
-            // Claim the destination atomically when Finder actions run at the same time.
-            let result = staged.withUnsafeFileSystemRepresentation { from in
-                destination.withUnsafeFileSystemRepresentation { to in
-                    guard let from, let to else { return EINVAL }
-                    return renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
-                }
-            }
-            if result == 0 { return }
-            if result == EEXIST { continue }
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(result), userInfo: [NSFilePathErrorKey: destination.path])
         }
     }
 

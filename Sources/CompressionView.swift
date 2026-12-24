@@ -115,7 +115,7 @@ struct CompressionView: View {
         case .pdfResult(let pdf):
             note(
                 "Under 1 MB · Original text verified",
-                detail: "\(exactBytes(pdf.originalBytes)) → \(exactBytes(pdf.data.count))",
+                detail: "\(exactBytes(pdf.originalBytes)) → \(exactBytes(pdf.contents.data.count))",
                 icon: "checkmark.circle.fill", color: .green
             )
         case .jpegResult(let jpeg):
@@ -268,14 +268,14 @@ private final class CompressionModel: ObservableObject {
             switch source.format {
             case .pdf:
                 switch try await PDFCompressor.compress(source.url) {
-                case .alreadyBelowLimit(let data): return .alreadySmall(data.count)
+                case .alreadyBelowLimit(let contents): return .alreadySmall(contents.data.count)
                 case .compressed(let pdf): return .pdfResult(pdf)
                 case .noText: return .noText
                 case .aboveLimit(let bytes): return .aboveLimit(bytes)
                 }
             case .jpeg:
                 switch try JPEGCompressor.compress(source.url) {
-                case .alreadyBelowLimit(let data): return .alreadySmall(data.count)
+                case .alreadyBelowLimit(let contents): return .alreadySmall(contents.data.count)
                 case .compressed(let jpeg): return .jpegResult(jpeg)
                 case .aboveLimit(let bytes): return .aboveLimit(bytes)
                 }
@@ -309,10 +309,10 @@ private final class CompressionModel: ObservableObject {
 
     func save() {
         guard let source else { return }
-        let data: Data
+        let contents: CompressionFile.Contents
         switch stage {
-        case .pdfResult(let pdf): data = pdf.data
-        case .jpegResult(let jpeg): data = jpeg.data
+        case .pdfResult(let pdf): contents = pdf.contents
+        case .jpegResult(let jpeg): contents = jpeg.contents
         default: return
         }
         let panel = NSSavePanel()
@@ -324,7 +324,7 @@ private final class CompressionModel: ObservableObject {
         let finish: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let destination = panel.url else { return }
             do {
-                try source.saveCopy(data, to: destination)
+                try source.saveCopy(contents, to: destination)
                 self.saveFeedback = "Saved \(destination.lastPathComponent)."
             } catch {
                 self.saveFeedback = error.localizedDescription

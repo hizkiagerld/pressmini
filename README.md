@@ -37,6 +37,8 @@ The action runs in the background and saves a copy under 1 MB in the source fold
 
 If the action is missing from the menu, check **Quick Actions → Customize…** in Finder and enable **Compress with PressMini**.
 
+Save Copy and Quick Actions create owner-only copies. The copies keep stricter owner permissions from the source, such as read-only access.
+
 If you used the previous prototype, move `Compress with PressMini.workflow` out of `~/Library/Services` to remove its Automator menu item.
 
 ## Build locally
@@ -56,6 +58,15 @@ To run the compression regression tests, use the same virtual environment.
 
 ```bash
 .venv/bin/python -m unittest discover -s Engine
+```
+
+Check Save Copy and Quick Action file permissions with the Swift regression test.
+
+```bash
+mkdir -p build/module-cache
+xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
+  Sources/CompressionFile.swift Tests/CopyPermissionsTests.swift -o build/test-copy-permissions
+build/test-copy-permissions
 ```
 
 PDF files at the project root and files under `build/` are ignored by Git so local test documents stay out of commits.

@@ -3,12 +3,12 @@ import OSLog
 import PDFKit
 
 struct CompressedPDF: Sendable {
-    let data: Data
+    let contents: CompressionFile.Contents
     let originalBytes: Int
 }
 
 enum PDFCompressionOutcome: Sendable {
-    case alreadyBelowLimit(Data)
+    case alreadyBelowLimit(CompressionFile.Contents)
     case compressed(CompressedPDF)
     case noText
     case aboveLimit(smallestBytes: Int)
@@ -71,7 +71,8 @@ enum PDFCompressor {
         _ url: URL,
         engineDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("Engine", isDirectory: true)
     ) async throws -> PDFCompressionOutcome {
-        let original = try CompressionFile.readInput(url, as: .pdf)
+        let inputContents = try CompressionFile.readInput(url, as: .pdf)
+        let original = inputContents.data
         guard let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
         }
@@ -107,7 +108,7 @@ enum PDFCompressor {
             logger.error("Engine verification rejected a candidate below the size limit.")
             throw PDFCompressionError.verificationFailed
         case .alreadySmall:
-            return .alreadyBelowLimit(original)
+            return .alreadyBelowLimit(inputContents)
         case .aboveLimit:
             guard let bytes = reply.bytes else { throw PDFCompressionError.engineFailed }
             return .aboveLimit(smallestBytes: bytes)
@@ -119,7 +120,9 @@ enum PDFCompressor {
                 logger.error("The compressed output failed the size or PDFKit content check.")
                 throw PDFCompressionError.verificationFailed
             }
-            return .compressed(CompressedPDF(data: data, originalBytes: original.count))
+            return .compressed(CompressedPDF(
+                contents: inputContents.replacingData(with: data), originalBytes: original.count
+            ))
         }
     }
 
