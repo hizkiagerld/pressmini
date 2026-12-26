@@ -25,40 +25,59 @@ final class CompressionModel: ObservableObject {
         }
     }
 
-    struct Item: Identifiable {
+    struct Item {
         let file: CompressionFile
         let size: Int?
         var stage: Stage
-        var savedURL: URL?
-        var saveError: String?
+        var isSaved = false
 
-        var id: URL { file.url.standardizedFileURL }
-        var hasUnsavedCopy: Bool { savedURL == nil && stage.contents != nil }
+        var hasUnsavedCopy: Bool { !isSaved && stage.contents != nil }
 
-        init(file: CompressionFile) {
+        init(file: CompressionFile, size: Int?) {
             self.file = file
-            size = file.size
+            self.size = size
             stage = (size ?? 0) > file.format.inputByteLimit ? .inputTooLarge(file.format) : .ready
         }
     }
 
+    struct BatchProgress {
+        let total: Int
+        var compressed = 0
+        var skipped = 0
+        var failed = 0
+
+        var remaining: Int { total - compressed - skipped - failed }
+        var fraction: Double { total == 0 ? 0 : Double(compressed) / Double(total) }
+        var percent: Int { Int(fraction * 100) }
+    }
+
+    // Each active file needs its own decoded images or PDF engine process.
+    private static let parallelLimit = min(3, ProcessInfo.processInfo.activeProcessorCount)
+    private let pickerDelegate = CompressionPickerDelegate()
+
     @Published private(set) var items: [Item] = []
+    @Published private(set) var isBatch = false
     @Published private(set) var selectionFeedback: String?
     @Published private(set) var saveFeedback: String?
     @Published private(set) var isSaving = false
+    @Published private(set) var showsSelectionLimit = false
     @Published var isDropTarget = false
+    @Published private var isChoosingFiles = false
+    @Published private var selectionJob: Task<Void, Never>?
     @Published private var job: Task<Void, Never>?
 
+    var isSelecting: Bool { selectionJob != nil }
     var isWorking: Bool { job != nil }
-    var isBusy: Bool { isWorking || isSaving }
-    var isBatch: Bool { items.count > 1 }
+    var isBusy: Bool { isChoosingFiles || isSelecting || isWorking || isSaving || showsSelectionLimit }
     var canCompress: Bool { items.contains { $0.stage.isReady } }
     var canSaveBatch: Bool { items.contains { $0.hasUnsavedCopy } }
-    var completedCount: Int {
-        items.reduce(into: 0) { count, item in
+    var batchProgress: BatchProgress {
+        items.reduce(into: BatchProgress(total: items.count)) { progress, item in
             switch item.stage {
             case .ready, .working: break
-            default: count += 1
+            case .compressed: progress.compressed += 1
+            case .alreadySmall: progress.skipped += 1
+            default: progress.failed += 1
             }
         }
     }
@@ -66,37 +85,58 @@ final class CompressionModel: ObservableObject {
     func chooseFiles() {
         guard !isBusy else { return }
         let panel = NSOpenPanel()
-        panel.title = "Choose PDFs or JPEGs"
+        panel.title = "Choose Files or Folders"
+        panel.message = "PDFs and JPEGs under 1 MB are unavailable."
         panel.prompt = "Choose"
         panel.allowedContentTypes = [.pdf, .jpeg]
+        panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
-            select(panel.urls)
+        panel.delegate = pickerDelegate
+        isChoosingFiles = true
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            self.isChoosingFiles = false
+            if response == .OK { self.select(panel.urls) }
+        }
+        if let window = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
         }
     }
 
     @discardableResult
-    func select(_ urls: [URL]) -> Bool {
-        guard !isBusy, !urls.isEmpty else { return false }
-        var seen: Set<URL> = []
-        var unsupported = 0
-        let selected = urls.compactMap { url -> Item? in
-            guard seen.insert(url.standardizedFileURL).inserted else { return nil }
-            guard let file = CompressionFile(url) else {
-                unsupported += 1
-                return nil
+    func select(_ urls: [URL], compressWhenReady: Bool = false) -> Bool {
+        guard !isBusy, urls.contains(where: \.isFileURL) else { return false }
+        let worker = Task.detached(priority: .userInitiated) { CompressionSelection(urls: urls) }
+        selectionFeedback = nil
+        selectionJob = Task {
+            let selection = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
             }
-            return Item(file: file)
+            selectionJob = nil
+            guard !Task.isCancelled else { return }
+            if selection.exceedsFileLimit {
+                showsSelectionLimit = true
+                return
+            }
+            items = selection.files.map { Item(file: $0.file, size: $0.size) }
+            isBatch = selection.isBatch && !items.isEmpty
+            selectionFeedback = selection.feedback
+            saveFeedback = nil
+            if compressWhenReady { compress() }
         }
-        selectionFeedback = switch unsupported {
-        case 0: nil
-        case 1: "Skipped 1 unsupported file. Choose PDFs or JPEGs."
-        default: "Skipped \(unsupported) unsupported files. Choose PDFs or JPEGs."
-        }
-        guard !selected.isEmpty else { return false }
-        items = selected
-        saveFeedback = nil
         return true
+    }
+
+    func dismissSelectionLimit() {
+        guard showsSelectionLimit else { return }
+        items = []
+        isBatch = false
+        selectionFeedback = nil
+        saveFeedback = nil
+        showsSelectionLimit = false
     }
 
     func open(_ url: URL) {
@@ -104,45 +144,55 @@ final class CompressionModel: ObservableObject {
             selectionFeedback = "Finish the current operation, then try again."
             return
         }
-        if select([url]) { compress() }
+        select([url], compressWhenReady: true)
     }
 
     func compress() {
         guard !isBusy, canCompress else { return }
         saveFeedback = nil
         let showsJPEGPreview = !isBatch
+        let pending = items.indices.filter { items[$0].stage.isReady }
         job = Task {
             defer { job = nil }
-            for index in items.indices where items[index].stage.isReady {
-                guard !Task.isCancelled else { return }
-                items[index].stage = .working
-                let file = items[index].file
-                let worker = Task.detached(priority: .userInitiated) {
-                    try await Self.compress(file, showsJPEGPreview: showsJPEGPreview)
-                }
-                do {
-                    let outcome = try await withTaskCancellationHandler {
-                        try await worker.value
-                    } onCancel: {
-                        worker.cancel()
+            await withTaskGroup(of: (index: Int, stage: Stage?).self) { group in
+                var remaining = pending.makeIterator()
+
+                @MainActor
+                func startNext() {
+                    guard !Task.isCancelled, let index = remaining.next() else { return }
+                    let file = items[index].file
+                    let started = group.addTaskUnlessCancelled(priority: .userInitiated) {
+                        do {
+                            return (index, try await Self.compress(file, showsJPEGPreview: showsJPEGPreview))
+                        } catch is CancellationError {
+                            return (index, nil)
+                        } catch {
+                            return (index, Self.failure(for: file, error: error))
+                        }
                     }
-                    try Task.checkCancellation()
-                    items[index].stage = outcome
-                } catch is CancellationError {
-                    items[index].stage = .ready
-                    return
-                } catch {
+                    if started { items[index].stage = .working }
+                }
+
+                for _ in 0..<min(Self.parallelLimit, pending.count) {
+                    startNext()
+                }
+                while let result = await group.next() {
                     if Task.isCancelled {
-                        items[index].stage = .ready
-                        return
+                        group.cancelAll()
+                        break
                     }
-                    items[index].stage = Self.failure(for: file, error: error)
+                    items[result.index].stage = result.stage ?? .ready
+                    startNext()
                 }
+            }
+            for index in pending {
+                if case .working = items[index].stage { items[index].stage = .ready }
             }
         }
     }
 
     private nonisolated static func compress(_ file: CompressionFile, showsJPEGPreview: Bool) async throws -> Stage {
+        try Task.checkCancellation()
         switch file.format {
         case .pdf:
             switch try await PDFCompressor.compress(file.url) {
@@ -161,7 +211,7 @@ final class CompressionModel: ObservableObject {
         }
     }
 
-    private static func failure(for file: CompressionFile, error: Error) -> Stage {
+    private nonisolated static func failure(for file: CompressionFile, error: Error) -> Stage {
         if case CompressionFile.InputError.inputTooLarge(let format) = error {
             return .inputTooLarge(format)
         }
@@ -172,11 +222,12 @@ final class CompressionModel: ObservableObject {
     }
 
     func cancel() {
+        selectionJob?.cancel()
         job?.cancel()
     }
 
     func save() {
-        guard !isBusy, items.count == 1, let item = items.first, let contents = item.stage.contents else { return }
+        guard !isBusy, !isBatch, let item = items.first, let contents = item.stage.contents else { return }
         let source = item.file
         let panel = NSSavePanel()
         panel.title = "Save a \(source.format.label) copy"
@@ -235,14 +286,12 @@ final class CompressionModel: ObservableObject {
             guard let contents = items[index].stage.contents else { continue }
             let source = items[index].file
             do {
-                let destination = try await Task.detached(priority: .userInitiated) {
+                _ = try await Task.detached(priority: .userInitiated) {
                     try source.saveCompressedCopy(contents, in: directory)
                 }.value
-                items[index].savedURL = destination
-                items[index].saveError = nil
                 saved += 1
+                items[index].isSaved = true
             } catch {
-                items[index].saveError = error.localizedDescription
                 failed += 1
             }
         }

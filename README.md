@@ -4,6 +4,8 @@ PressMini PDF is a macOS prototype for compressing PDFs and JPEGs to **less than
 
 The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,000,000 bytes)** for JPG and JPEG. If a file exceeds its format's limit, the app shows a warning before compression.
 
+The app's file picker disables inputs under **1 MB (1,000,000 bytes)**. The app also skips those files when you drop them into the window or select their folder.
+
 ## Compress a PDF
 
 1. Open `build/PressMini PDF.app` in Finder.
@@ -31,11 +33,13 @@ If your JPEG is already below 1,000,000 bytes, you can use the original. The app
 
 ## Compress multiple files
 
-1. Click **Choose Files…** and select multiple PDFs, JPGs, or JPEGs. You can also drop them together into the window.
-2. Click **Compress Files** and check the result for each file.
+1. Click **Choose Files…** and select multiple PDFs, JPGs, JPEGs, or folders. You can also drop them together into the window.
+2. Click **Compress Files** and check the overall progress.
 3. Click **Save Copies…** and choose a folder for the compressed copies.
 
-The app checks files one at a time. If a file fails or already meets the size target, the app reports its status and continues. Only newly compressed results can be saved. For example, the app saves `report.pdf` as `report_compressed.pdf`. If the name is in use, it tries `report (2)_compressed.pdf`.
+Selecting a folder adds compatible files directly inside it. The app compresses up to three files at a time. The progress bar reaches 100% when every queued file has passed verification. If some files fail, the summary shows how many, and you can save the copies that passed.
+
+The app saves `report.pdf` as `report_compressed.pdf`. If the name is in use, it tries `report (2)_compressed.pdf`.
 
 ## Compress from Finder
 

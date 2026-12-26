@@ -8,14 +8,17 @@ struct CompressionView: View {
         VStack(alignment: .leading, spacing: 22) {
             header
             filePicker
-            if model.isBatch {
-                batchList
-            } else {
-                if let item = model.items.first {
+            if !model.isSelecting {
+                if model.isBatch {
+                    let progress = model.batchProgress
+                    if model.isWorking || progress.remaining < progress.total {
+                        BatchProgressView(progress: progress, isWorking: model.isWorking)
+                    }
+                } else if let item = model.items.first {
                     status(for: item)
                 }
-                Spacer(minLength: 0)
             }
+            Spacer(minLength: 0)
             feedback
             Divider()
             footer
@@ -24,6 +27,15 @@ struct CompressionView: View {
         .background(Color(nsColor: .windowBackgroundColor))
         .onOpenURL { model.open($0) }
         .onDisappear { model.cancel() }
+        .alert(
+            "You cannot compress more than \(CompressionSelection.maximumFileCount) files at once.",
+            isPresented: Binding(
+                get: { model.showsSelectionLimit },
+                set: { if !$0 { model.dismissSelectionLimit() } }
+            )
+        ) {
+            Button("OK", action: model.dismissSelectionLimit)
+        }
     }
 
     private var header: some View {
@@ -63,9 +75,11 @@ struct CompressionView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(pickerTitle)
-                Text(pickerDetail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                if let pickerDetail {
+                    Text(pickerDetail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
             Button(model.items.isEmpty ? "Choose Files…" : "Change Files…", action: model.chooseFiles)
@@ -101,47 +115,17 @@ struct CompressionView: View {
     }
 
     private var pickerTitle: String {
-        if model.isBatch { return "\(model.items.count) files selected" }
-        return model.items.first?.file.url.lastPathComponent ?? "Drop PDFs or JPEGs here"
+        if model.isSelecting { return "Checking selection…" }
+        if model.isBatch {
+            let count = model.items.count
+            return count == 1 ? "1 file selected" : "\(count) files selected"
+        }
+        return model.items.first?.file.url.lastPathComponent ?? "Drop files or folders here"
     }
 
-    private var pickerDetail: String {
-        if model.isWorking && model.isBatch {
-            return "\(model.completedCount) of \(model.items.count) files checked"
-        }
-        if model.isBatch { return "Target: under 1 MB per file" }
-        guard let item = model.items.first else { return "Select one or more files" }
+    private var pickerDetail: String? {
+        guard !model.isSelecting, !model.isBatch, let item = model.items.first else { return nil }
         return item.size.map(exactBytes) ?? item.file.format.label
-    }
-
-    private var batchList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                ForEach(model.items) { item in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(item.file.url.lastPathComponent)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .help(item.file.url.path)
-                        status(for: item)
-                        if let destination = item.savedURL {
-                            Label("Saved \(destination.lastPathComponent)", systemImage: "checkmark")
-                                .foregroundStyle(.secondary)
-                                .help(destination.path)
-                        } else if let error = item.saveError {
-                            Label(error, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .font(.callout)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.trailing, 8)
-        }
-        .accessibilityLabel("Selected files and results")
     }
 
     @ViewBuilder
@@ -149,11 +133,7 @@ struct CompressionView: View {
         let isJPEG = item.file.format == .jpeg
         switch item.stage {
         case .ready:
-            if model.isBatch {
-                Text("Ready to compress")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
+            EmptyView()
         case .working:
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
@@ -254,6 +234,7 @@ struct CompressionView: View {
             }
         }
         .controlSize(.large)
+        .disabled(model.isSelecting)
     }
 
     private func note(_ title: String, detail: String, icon: String, color: Color) -> some View {
@@ -276,6 +257,42 @@ struct CompressionView: View {
     }
 }
 
+private struct BatchProgressView: View {
+    let progress: CompressionModel.BatchProgress
+    let isWorking: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Text("\(progress.percent)%")
+                    .font(.callout.monospacedDigit())
+                    .accessibilityHidden(true)
+            }
+            ProgressView(value: progress.fraction)
+                .accessibilityLabel("Batch compression progress")
+                .accessibilityValue("\(progress.percent) percent")
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var title: String {
+        if isWorking { return "Compressing files…" }
+        if progress.remaining > 0 { return "Files remaining" }
+        return progress.compressed == progress.total ? "All files compressed" : "Compression finished"
+    }
+
+    private var detail: String {
+        var parts = ["\(progress.compressed) of \(progress.total) compressed"]
+        if progress.failed > 0 { parts.append("\(progress.failed) unsuccessful") }
+        if progress.skipped > 0 { parts.append("\(progress.skipped) already under 1 MB") }
+        return parts.joined(separator: " · ")
+    }
+}
+
 func exactBytes(_ bytes: Int) -> String {
     "\(bytes.formatted(.number.locale(Locale(identifier: "en_US")))) bytes"
 }
@@ -285,18 +302,13 @@ private struct CompressionViewPreview: PreviewProvider {
         Group {
             CompressionView()
                 .previewDisplayName("Empty")
-            CompressionView(model: batch)
-                .previewDisplayName("Multiple Files")
+            BatchProgressView(progress: .init(total: 6, compressed: 3), isWorking: true)
+                .padding(28)
+                .previewDisplayName("Batch Progress")
+            BatchProgressView(progress: .init(total: 6, compressed: 5, failed: 1), isWorking: false)
+                .padding(28)
+                .previewDisplayName("Batch Results")
         }
         .frame(width: 610, height: 500)
-    }
-
-    private static var batch: CompressionModel {
-        let model = CompressionModel()
-        model.select([
-            URL(fileURLWithPath: "/Documents/Report.pdf"),
-            URL(fileURLWithPath: "/Pictures/Photo.jpg")
-        ])
-        return model
     }
 }
