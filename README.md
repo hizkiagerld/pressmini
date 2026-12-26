@@ -1,13 +1,13 @@
 # PressMini PDF
 
-PressMini PDF is a macOS prototype for compressing one PDF or JPEG to **less than 1 MB**. It processes files on your Mac and saves a separate copy.
+PressMini PDF is a macOS prototype for compressing PDFs and JPEGs to **less than 1 MB per file**. It processes files on your Mac and saves separate copies.
 
 The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,000,000 bytes)** for JPG and JPEG. If a file exceeds its format's limit, the app shows a warning before compression.
 
 ## Compress a PDF
 
 1. Open `build/PressMini PDF.app` in Finder.
-2. Click **Choose File…** to select a PDF, or drop one into the window.
+2. Click **Choose Files…** to select a PDF, or drop one into the window.
 3. Click **Compress**.
 4. If the app verifies a result under 1 MB, click **Save Copy…**.
 5. Open the copy in Preview to check the images and select a line of text before uploading.
@@ -22,12 +22,20 @@ Text extraction is a practical check for an applicant tracking system (ATS). Eac
 
 ## Compress a JPG or JPEG
 
-1. Click **Choose File…** to select a JPG or JPEG, or drop one into the window.
+1. Click **Choose Files…** to select a JPG or JPEG, or drop one into the window.
 2. Click **Compress**.
 3. When a result is available, click **Preview JPEG…** to inspect it. Use **100%** or **200%** to read small text.
 4. Click **Done**, then **Save Copy…** to save the previewed image as a new JPG.
 
 If your JPEG is already below 1,000,000 bytes, you can use the original. The app tries several compression levels before reducing pixel dimensions. It shows the compressed size and dimensions so you can check the upload requirements.
+
+## Compress multiple files
+
+1. Click **Choose Files…** and select multiple PDFs, JPGs, or JPEGs. You can also drop them together into the window.
+2. Click **Compress Files** and check the result for each file.
+3. Click **Save Copies…** and choose a folder for the compressed copies.
+
+The app checks files one at a time. If a file fails or already meets the size target, the app reports its status and continues. Only newly compressed results can be saved. For example, the app saves `report.pdf` as `report_compressed.pdf`. If the name is in use, it tries `report (2)_compressed.pdf`.
 
 ## Compress from Finder
 
@@ -37,7 +45,7 @@ The action runs in the background and saves a copy under 1 MB in the source fold
 
 If the action is missing from the menu, check **Quick Actions → Customize…** in Finder and enable **Compress with PressMini**.
 
-Save Copy and Quick Actions create owner-only copies. The copies keep stricter owner permissions from the source, such as read-only access.
+Save Copy, Save Copies, and Quick Actions create owner-only copies. The copies keep stricter owner permissions from the source, such as read-only access.
 
 If you used the previous prototype, move `Compress with PressMini.workflow` out of `~/Library/Services` to remove its Automator menu item.
 

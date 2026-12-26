@@ -132,28 +132,30 @@ struct CompressionFile: Sendable {
         }
     }
 
-    func saveCompressedCopy(_ contents: Contents) throws {
-        let directory = url.deletingLastPathComponent()
+    @discardableResult
+    func saveCompressedCopy(_ contents: Contents, in directory: URL? = nil) throws -> URL {
+        let directory = directory ?? url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
         let originalExtension = url.pathExtension
         let fileExtension = originalExtension.isEmpty ? format.copyExtension : originalExtension
-        try Self.withPrivateStagedCopy(contents, in: directory) { staged in
-            for copy in 1... {
+        return try Self.withPrivateStagedCopy(contents, in: directory) { staged in
+            var copy = 1
+            while true {
                 let name = copy == 1 ? "\(base)_compressed" : "\(base) (\(copy))_compressed"
                 let destination = directory.appendingPathComponent(name).appendingPathExtension(fileExtension)
                 do {
                     try Self.publish(staged, at: destination, replacingExisting: false)
-                    return
+                    return destination
                 } catch let error as POSIXError where error.code == .EEXIST {
-                    continue
+                    copy += 1
                 }
             }
         }
     }
 
-    private static func withPrivateStagedCopy(
-        _ contents: Contents, in destinationDirectory: URL, publish: (URL) throws -> Void
-    ) throws {
+    private static func withPrivateStagedCopy<Result>(
+        _ contents: Contents, in destinationDirectory: URL, publish: (URL) throws -> Result
+    ) throws -> Result {
         let fileManager = FileManager.default
         let stagingDirectory = try fileManager.url(
             for: .itemReplacementDirectory, in: .userDomainMask,
@@ -180,7 +182,7 @@ struct CompressionFile: Sendable {
         try setPrivatePermissions(contents.copyPermissions, on: descriptor)
         try handle.write(contentsOf: contents.data)
         try handle.close()
-        try publish(staged)
+        return try publish(staged)
     }
 
     private static func setPrivatePermissions(_ permissions: mode_t, on descriptor: Int32) throws {

@@ -13,6 +13,7 @@ struct CopyPermissionsTests {
         try checkBothSavePaths(in: directory, sourceMode: 0o600, expectedMode: 0o600)
         try checkBothSavePaths(in: directory, sourceMode: 0o440, expectedMode: 0o400)
         try checkOwnerWriteDenial(in: directory)
+        try checkBatchDestination(in: directory)
         try await checkConcurrentCopies(in: directory)
         print("Copy permissions tests passed.")
     }
@@ -77,6 +78,38 @@ struct CopyPermissionsTests {
         try process.run()
         process.waitUntilExit()
         precondition(process.terminationStatus == 0, "Could not set test ACL")
+    }
+
+    private static func checkBatchDestination(in directory: URL) throws {
+        let manager = FileManager.default
+        let firstFolder = directory.appendingPathComponent("First", isDirectory: true)
+        let secondFolder = directory.appendingPathComponent("Second", isDirectory: true)
+        let destination = directory.appendingPathComponent("Batch", isDirectory: true)
+        for folder in [firstFolder, secondFolder, destination] {
+            try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        }
+
+        let first = firstFolder.appendingPathComponent("Photo.jpg")
+        let second = secondFolder.appendingPathComponent("Photo.jpg")
+        let existing = destination.appendingPathComponent("Photo_compressed.jpg")
+        let existingData = Data("Existing file".utf8)
+        try existingData.write(to: existing)
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: existing.path)
+
+        for (index, source) in [first, second].enumerated() {
+            let original = Data("Original \(index)".utf8)
+            let compressed = Data("Compressed \(index)".utf8)
+            try original.write(to: source)
+            try manager.setAttributes([.posixPermissions: 0o440], ofItemAtPath: source.path)
+            let input = try CompressionFile.readInput(source, as: .jpeg)
+            let copy = try CompressionFile(source)!.saveCompressedCopy(
+                input.replacingData(with: compressed), in: destination
+            )
+            precondition(copy == destination.appendingPathComponent("Photo (\(index + 2))_compressed.jpg"))
+            try checkFile(copy, data: compressed, mode: 0o400)
+            try checkFile(source, data: original, mode: 0o440)
+        }
+        try checkFile(existing, data: existingData, mode: 0o600)
     }
 
     private static func checkConcurrentCopies(in directory: URL) async throws {
