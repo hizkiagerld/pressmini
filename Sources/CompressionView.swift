@@ -28,7 +28,7 @@ struct CompressionView: View {
         .onOpenURL { model.open($0) }
         .onDisappear { model.cancel() }
         .alert(
-            "You cannot compress more than \(CompressionSelection.maximumFileCount) files at once.",
+            CompressionBatch.limitMessage,
             isPresented: Binding(
                 get: { model.showsSelectionLimit },
                 set: { if !$0 { model.dismissSelectionLimit() } }
@@ -187,11 +187,30 @@ struct CompressionView: View {
 
     @ViewBuilder
     private var feedback: some View {
-        ForEach([model.selectionFeedback, model.saveFeedback].compactMap { $0 }, id: \.self) { message in
+        if let message = model.selectionFeedback {
             Text(message)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+        }
+        let copies = model.savedURLs
+        if model.saveFeedback != nil || !copies.isEmpty {
+            HStack {
+                if let message = model.saveFeedback {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                if !copies.isEmpty {
+                    Button("Show in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(copies)
+                    }
+                    .fixedSize()
+                    .disabled(model.isBusy)
+                }
+            }
         }
     }
 

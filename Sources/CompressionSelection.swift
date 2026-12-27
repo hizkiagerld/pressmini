@@ -1,8 +1,6 @@
 import AppKit
 
 struct CompressionSelection: Sendable {
-    static let maximumFileCount = 50
-
     private static let resourceKeys: Set<URLResourceKey> = [
         .isDirectoryKey, .isPackageKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey
     ]
@@ -13,7 +11,7 @@ struct CompressionSelection: Sendable {
     private var unsupportedCount = 0
     private var unreadableFolders = 0
 
-    var exceedsFileLimit: Bool { files.count > Self.maximumFileCount }
+    var exceedsFileLimit: Bool { files.count > CompressionBatch.maximumFileCount }
 
     init(urls: [URL]) {
         isBatch = urls.count > 1

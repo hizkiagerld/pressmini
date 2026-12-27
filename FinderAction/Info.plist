@@ -17,9 +17,9 @@
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1</string>
+    <string>0.1.1</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSExtension</key>
@@ -27,14 +27,14 @@
         <key>NSExtensionAttributes</key>
         <dict>
             <key>NSExtensionActivationRule</key>
-            <string>extensionItems.@count == 1 AND SUBQUERY(
+            <string>extensionItems.@count > 0 AND SUBQUERY(
                 extensionItems, $item,
-                $item.attachments.@count == 1 AND SUBQUERY(
+                $item.attachments.@count > 0 AND SUBQUERY(
                     $item.attachments, $attachment,
                     ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" OR
                     ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.jpeg"
-                ).@count == 1
-            ).@count == 1</string>
+                ).@count == $item.attachments.@count
+            ).@count == extensionItems.@count</string>
             <key>NSExtensionServiceAllowsFinderPreviewItem</key>
             <true/>
             <key>NSExtensionServiceFinderPreviewLabel</key>

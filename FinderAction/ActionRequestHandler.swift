@@ -4,47 +4,74 @@ import UniformTypeIdentifiers
 @objc(PressMiniActionRequestHandler)
 final class ActionRequestHandler: NSObject, NSExtensionRequestHandling {
     func beginRequest(with context: NSExtensionContext) {
-        let request = ActionCompletion(context: context)
+        let request = ActionRequest(context: context)
+        Task { @MainActor in
+            do {
+                try await request.openSelection()
+                request.context.completeRequest(returningItems: nil)
+            } catch {
+                let failure = NSError(
+                    domain: "local.pressmini.pdf.action-extension", code: (error as NSError).code,
+                    userInfo: [NSLocalizedDescriptionKey: error.localizedDescription]
+                )
+                request.context.cancelRequest(withError: failure)
+            }
+        }
+    }
+}
+
+// Once handed off by beginRequest, only the main actor accesses the extension context.
+private struct ActionRequest: @unchecked Sendable {
+    let context: NSExtensionContext
+
+    @MainActor
+    func openSelection() async throws {
         let attachments = context.inputItems.flatMap { item in
             (item as? NSExtensionItem)?.attachments ?? []
         }
-        guard attachments.count == 1, let provider = attachments.first,
-              let type = provider.registeredTypeIdentifiers.first(where: { $0 == UTType.fileURL.identifier })
-                ?? provider.registeredTypeIdentifiers.first(where: Self.supports) else {
-            request.finish(ActionError.invalidSelection)
-            return
+        guard attachments.count <= CompressionBatch.maximumFileCount else {
+            throw ActionError.tooManyFiles
         }
+
+        var urls: [URL] = []
+        var scoped: [URL] = []
+        defer { for url in scoped { url.stopAccessingSecurityScopedResource() } }
+
+        for provider in attachments {
+            guard let url = await Self.loadURL(from: provider), url.isFileURL else { continue }
+            if url.startAccessingSecurityScopedResource() { scoped.append(url) }
+            guard let source = CompressionFile(url) else { continue }
+            // For batches the worker reports size errors alongside other per-file failures.
+            if attachments.count == 1, let size = source.size, size > source.format.inputByteLimit {
+                throw CompressionFile.InputError.inputTooLarge(source.format)
+            }
+            urls.append(url)
+        }
+        guard !urls.isEmpty else { throw ActionError.invalidSelection }
 
         let worker = Bundle(for: ActionRequestHandler.self).bundleURL
             .deletingLastPathComponent() // PlugIns
             .deletingLastPathComponent() // App's Contents
             .appendingPathComponent("Helpers/PressMini Finder Worker.app", isDirectory: true)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.addsToRecentItems = false
+        configuration.createsNewApplicationInstance = true
+        if urls.count < attachments.count {
+            configuration.arguments = ["-PressMiniUnavailableFiles", String(attachments.count - urls.count)]
+        }
+        _ = try await NSWorkspace.shared.open(urls, withApplicationAt: worker, configuration: configuration)
+    }
 
-        provider.loadItem(forTypeIdentifier: type, options: nil) { item, error in
-            if let error {
-                request.finish(error)
-                return
-            }
-            let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-            guard let url, let source = CompressionFile(url) else {
-                request.finish(ActionError.invalidSelection)
-                return
-            }
-
-            let accessing = url.startAccessingSecurityScopedResource()
-            if let size = source.size, size > source.format.inputByteLimit {
-                if accessing { url.stopAccessingSecurityScopedResource() }
-                request.finish(CompressionFile.InputError.inputTooLarge(source.format))
-                return
-            }
-
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = false
-            configuration.addsToRecentItems = false
-            configuration.createsNewApplicationInstance = true
-            NSWorkspace.shared.open([url], withApplicationAt: worker, configuration: configuration) { _, error in
-                if accessing { url.stopAccessingSecurityScopedResource() }
-                request.finish(error)
+    @MainActor
+    private static func loadURL(from provider: NSItemProvider) async -> URL? {
+        let types = provider.registeredTypeIdentifiers
+        guard let type = types.first(where: { $0 == UTType.fileURL.identifier })
+            ?? types.first(where: supports) else { return nil }
+        return await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
+                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+                continuation.resume(returning: url)
             }
         }
     }
@@ -56,24 +83,13 @@ final class ActionRequestHandler: NSObject, NSExtensionRequestHandling {
 
     private enum ActionError: LocalizedError {
         case invalidSelection
+        case tooManyFiles
 
-        var errorDescription: String? { "Select one PDF, JPG, or JPEG file." }
-    }
-}
-
-// The asynchronous callbacks own the request after beginRequest returns.
-private struct ActionCompletion: @unchecked Sendable {
-    let context: NSExtensionContext
-
-    func finish(_ error: Error?) {
-        if let error {
-            let failure = NSError(
-                domain: "local.pressmini.pdf.action-extension", code: (error as NSError).code,
-                userInfo: [NSLocalizedDescriptionKey: error.localizedDescription]
-            )
-            context.cancelRequest(withError: failure)
-        } else {
-            context.completeRequest(returningItems: nil)
+        var errorDescription: String? {
+            switch self {
+            case .invalidSelection: "Select one or more available PDF, JPG, or JPEG files."
+            case .tooManyFiles: CompressionBatch.limitMessage
+            }
         }
     }
 }

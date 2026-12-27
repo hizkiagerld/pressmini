@@ -37,15 +37,23 @@ If your JPEG is already below 1,000,000 bytes, you can use the original. The app
 2. Click **Compress Files** and check the overall progress.
 3. Click **Save Copies…** and choose a folder for the compressed copies.
 
+After **Save Copy…** or **Save Copies…**, click **Show in Finder** to select the copies saved for the current selection. This includes numbered copies and excludes files that failed to save.
+
 Selecting a folder adds compatible files directly inside it. The app compresses up to three files at a time. The progress bar reaches 100% when every queued file has passed verification. If some files fail, the summary shows how many, and you can save the copies that passed.
 
 The app saves `report.pdf` as `report_compressed.pdf`. If the name is in use, it tries `report (2)_compressed.pdf`.
 
 ## Compress from Finder
 
-Open the built app once to register its bundled Finder Action Extension. In Finder, Control-click one PDF, JPG, or JPEG. Choose **Quick Actions → Compress with PressMini**.
+Open the built app once to register its bundled Finder Action Extension.
 
-The action runs in the background and saves a copy under 1 MB in the source folder. For example, `report.pdf` becomes `report_compressed.pdf`. If that name already exists, the action uses a numbered name such as `report (2)_compressed.pdf`. A file already under 1 MB is copied as-is. If the file cannot reach the target within the compression limits, the action creates no copy.
+1. In Finder, select up to 50 PDF, JPG, or JPEG files. You can mix formats.
+2. Control-click the selection and choose **Quick Actions → Compress with PressMini**.
+3. Find each copy in its original file’s folder. No save dialog is required.
+
+The action processes up to three files at a time. It saves `report.pdf` as `report_compressed.pdf` and uses `report (2)_compressed.pdf` if the first name is taken. It preserves the original extension, including `.jpeg` and `.JPG`.
+
+The same rules apply to single and multiple Finder selections. Valid files already under 1 MB are copied unchanged. If a file fails, processing continues. A summary reports failures and the successful copies stay in place. A selection over 50 files is rejected before compression starts.
 
 If the action is missing from the menu, check **Quick Actions → Customize…** in Finder and enable **Compress with PressMini**.
 
@@ -79,6 +87,16 @@ mkdir -p build/module-cache
 xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
   Sources/CompressionFile.swift Tests/CopyPermissionsTests.swift -o build/test-copy-permissions
 build/test-copy-permissions
+```
+
+Compile and run the Finder batch regression tests from the project root.
+
+```bash
+xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
+  Sources/CompressionBatch.swift Sources/CompressionFile.swift \
+  Sources/PDFCompressor.swift Sources/JPEGCompressor.swift \
+  FinderAction/FinderCompression.swift Tests/FinderBatchTests.swift -o build/test-finder-batch
+build/test-finder-batch
 ```
 
 PDF files at the project root and files under `build/` are ignored by Git so local test documents stay out of commits.

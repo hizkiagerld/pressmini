@@ -29,9 +29,9 @@ final class CompressionModel: ObservableObject {
         let file: CompressionFile
         let size: Int?
         var stage: Stage
-        var isSaved = false
+        var savedURL: URL?
 
-        var hasUnsavedCopy: Bool { !isSaved && stage.contents != nil }
+        var hasUnsavedCopy: Bool { savedURL == nil && stage.contents != nil }
 
         init(file: CompressionFile, size: Int?) {
             self.file = file
@@ -51,8 +51,6 @@ final class CompressionModel: ObservableObject {
         var percent: Int { Int(fraction * 100) }
     }
 
-    // Each active file needs its own decoded images or PDF engine process.
-    private static let parallelLimit = min(3, ProcessInfo.processInfo.activeProcessorCount)
     private let pickerDelegate = CompressionPickerDelegate()
 
     @Published private(set) var items: [Item] = []
@@ -70,6 +68,7 @@ final class CompressionModel: ObservableObject {
     var isWorking: Bool { job != nil }
     var isBusy: Bool { isChoosingFiles || isSelecting || isWorking || isSaving || showsSelectionLimit }
     var canCompress: Bool { items.contains { $0.stage.isReady } }
+    var savedURLs: [URL] { items.compactMap(\.savedURL) }
     var canSaveBatch: Bool { items.contains { $0.hasUnsavedCopy } }
     var batchProgress: BatchProgress {
         items.reduce(into: BatchProgress(total: items.count)) { progress, item in
@@ -154,37 +153,20 @@ final class CompressionModel: ObservableObject {
         let pending = items.indices.filter { items[$0].stage.isReady }
         job = Task {
             defer { job = nil }
-            await withTaskGroup(of: (index: Int, stage: Stage?).self) { group in
-                var remaining = pending.makeIterator()
-
-                @MainActor
-                func startNext() {
-                    guard !Task.isCancelled, let index = remaining.next() else { return }
-                    let file = items[index].file
-                    let started = group.addTaskUnlessCancelled(priority: .userInitiated) {
-                        do {
-                            return (index, try await Self.compress(file, showsJPEGPreview: showsJPEGPreview))
-                        } catch is CancellationError {
-                            return (index, nil)
-                        } catch {
-                            return (index, Self.failure(for: file, error: error))
-                        }
-                    }
-                    if started { items[index].stage = .working }
+            let inputs = pending.map { (index: $0, file: items[$0].file) }
+            await CompressionBatch.run(inputs, onStart: { input in
+                items[input.index].stage = .working
+            }, operation: { input -> Stage in
+                do {
+                    return try await Self.compress(input.file, showsJPEGPreview: showsJPEGPreview)
+                } catch is CancellationError {
+                    return .ready
+                } catch {
+                    return Self.failure(for: input.file, error: error)
                 }
-
-                for _ in 0..<min(Self.parallelLimit, pending.count) {
-                    startNext()
-                }
-                while let result = await group.next() {
-                    if Task.isCancelled {
-                        group.cancelAll()
-                        break
-                    }
-                    items[result.index].stage = result.stage ?? .ready
-                    startNext()
-                }
-            }
+            }, onFinish: { input, stage in
+                items[input.index].stage = stage
+            })
             for index in pending {
                 if case .working = items[index].stage { items[index].stage = .ready }
             }
@@ -241,6 +223,7 @@ final class CompressionModel: ObservableObject {
             guard response == .OK, let destination = panel.url else { return }
             do {
                 try source.saveCopy(contents, to: destination)
+                self.items[0].savedURL = destination
                 self.saveFeedback = "Saved \(destination.lastPathComponent)."
             } catch {
                 self.saveFeedback = error.localizedDescription
@@ -286,11 +269,11 @@ final class CompressionModel: ObservableObject {
             guard let contents = items[index].stage.contents else { continue }
             let source = items[index].file
             do {
-                _ = try await Task.detached(priority: .userInitiated) {
+                let destination = try await Task.detached(priority: .userInitiated) {
                     try source.saveCompressedCopy(contents, in: directory)
                 }.value
                 saved += 1
-                items[index].isSaved = true
+                items[index].savedURL = destination
             } catch {
                 failed += 1
             }

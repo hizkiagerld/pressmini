@@ -28,13 +28,14 @@ xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -application-extension -parse-as-library -module-cache-path "$module_cache" \
     -module-name PressMiniFinderAction -Xlinker -e -Xlinker _NSExtensionMain \
-    FinderAction/ActionRequestHandler.swift Sources/CompressionFile.swift \
+    FinderAction/ActionRequestHandler.swift Sources/CompressionBatch.swift Sources/CompressionFile.swift \
     -o "$action_path/Contents/MacOS/PressMiniFinderAction"
 
 xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -module-cache-path "$module_cache" -module-name PressMiniFinderWorker \
-    FinderAction/FinderWorker.swift Sources/CompressionFile.swift \
+    FinderAction/FinderWorker.swift FinderAction/FinderCompression.swift \
+    Sources/CompressionBatch.swift Sources/CompressionFile.swift \
     Sources/PDFCompressor.swift Sources/JPEGCompressor.swift \
     -o "$worker_path/Contents/MacOS/PressMiniFinderWorker"
 
