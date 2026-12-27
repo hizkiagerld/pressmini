@@ -18,7 +18,7 @@ struct JPEGResultView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Under 1 MB")
                     .font(.headline)
-                Text("\(exactBytes(jpeg.originalBytes)) → \(exactBytes(jpeg.data.count))")
+                Text("\(exactBytes(jpeg.originalBytes)) → \(exactBytes(jpeg.contents.data.count))")
                     .font(.callout)
                 Text("\(jpeg.preview.width.formatted(.number.grouping(.never))) × \(jpeg.preview.height.formatted(.number.grouping(.never))) px")
                     .font(.callout)

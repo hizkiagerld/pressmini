@@ -1,23 +1,62 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct CompressionView: View {
-    @StateObject private var model = CompressionModel()
+    @StateObject var model = CompressionModel()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             header
             filePicker
-            status
+            if !model.isSelecting {
+                if model.isBatch {
+                    let progress = model.batchProgress
+                    if model.hasStartedCompression {
+                        BatchProgressView(progress: progress, isWorking: model.isWorking)
+                    } else if progress.failed > 0 {
+                        Text(progress.failed == 1
+                             ? "1 file exceeds its format’s size limit."
+                             : "\(progress.failed) files exceed their format’s size limit.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let item = model.items.first {
+                    status(for: item)
+                }
+            }
             Spacer(minLength: 0)
+            feedback
             Divider()
             footer
         }
         .padding(28)
         .background(Color(nsColor: .windowBackgroundColor))
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+            model.select(urls)
+        } isTargeted: { model.isDropTarget = $0 && !model.isBusy }
         .onOpenURL { model.open($0) }
         .onDisappear { model.cancel() }
+        .alert(
+            model.selectionAlert?.title ?? "",
+            isPresented: Binding(
+                get: { model.selectionAlert != nil },
+                set: { if !$0 { model.discardSelection() } }
+            ),
+            presenting: model.selectionAlert
+        ) { alert in
+            switch alert {
+            case .tooManyFiles, .allUnderLimit:
+                Button("OK", action: model.discardSelection)
+            case .skipUnderLimit:
+                Button("Yes", action: model.compressRemainingFiles)
+                Button("No", role: .cancel, action: model.discardSelection)
+            }
+        } message: { alert in
+            if case .skipUnderLimit = alert {
+                Text("Compress only the remaining files that are 1 MB or larger?")
+            }
+        }
     }
 
     private var header: some View {
@@ -45,26 +84,28 @@ struct CompressionView: View {
 
     private var filePicker: some View {
         HStack(spacing: 14) {
-            Image(systemName: model.sourceIcon)
+            Image(systemName: pickerIcon)
                 .font(.system(size: 21, weight: .medium))
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 28)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.source?.url.lastPathComponent ?? "Drop a PDF or JPEG here")
+                Text(pickerTitle)
                     .font(.headline)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(model.source?.url.lastPathComponent ?? "Drop a PDF or JPEG here")
-                Text(model.fileDetail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .help(pickerTitle)
+                if let pickerDetail {
+                    Text(pickerDetail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 8)
-            Button(model.source == nil ? "Choose File…" : "Change File…", action: model.chooseFile)
+            Button(model.items.isEmpty ? "Choose Files…" : "Change Files…", action: model.chooseFiles)
                 .keyboardShortcut("o", modifiers: .command)
-                .disabled(model.isWorking)
+                .disabled(model.isBusy)
         }
         .padding(18)
         .frame(minHeight: 96)
@@ -76,31 +117,51 @@ struct CompressionView: View {
             RoundedRectangle(cornerRadius: 12)
                 .strokeBorder(
                     model.isDropTarget ? Color.accentColor : Color.secondary.opacity(0.45),
-                    style: StrokeStyle(lineWidth: 1, dash: model.source == nil ? [5, 4] : [])
+                    style: StrokeStyle(lineWidth: 1, dash: model.items.isEmpty ? [5, 4] : [])
                 )
                 .allowsHitTesting(false)
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            guard urls.count == 1, let url = urls.first else { return false }
-            return model.select(url)
-        } isTargeted: { model.isDropTarget = $0 && !model.isWorking }
+    }
+
+    private var pickerIcon: String {
+        if model.isBatch { return "doc.on.doc" }
+        switch model.items.first?.file.format {
+        case .pdf: return "doc.fill"
+        case .jpeg: return "photo"
+        case nil: return "tray.and.arrow.down"
+        }
+    }
+
+    private var pickerTitle: String {
+        if model.isSelecting { return "Checking selection…" }
+        if model.isBatch {
+            let count = model.items.count + model.underLimitCount
+            return count == 1 ? "1 file selected" : "\(count) files selected"
+        }
+        return model.items.first?.file.url.lastPathComponent ?? "Drop files or folders here"
+    }
+
+    private var pickerDetail: String? {
+        guard !model.isSelecting, !model.isBatch, let item = model.items.first else { return nil }
+        return item.size.map(exactBytes) ?? item.file.format.label
     }
 
     @ViewBuilder
-    private var status: some View {
-        switch model.stage {
+    private func status(for item: CompressionModel.Item) -> some View {
+        let isJPEG = item.file.format == .jpeg
+        switch item.stage {
         case .ready:
             EmptyView()
         case .working:
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
-                Text(model.source?.format == .jpeg ? "Compressing JPEG…" : "Compressing images and checking text…")
+                Text(isJPEG ? "Compressing JPEG…" : "Compressing images and checking text…")
                     .font(.callout)
             }
         case .alreadySmall(let bytes):
             note(
                 "Already under 1 MB",
-                detail: model.source?.format == .jpeg
+                detail: isJPEG
                     ? "Your original JPEG is \(exactBytes(bytes))."
                     : "Your original is \(exactBytes(bytes)) and has selectable text.",
                 icon: "checkmark.circle.fill",
@@ -112,18 +173,20 @@ struct CompressionView: View {
                 detail: "Export a PDF with selectable text from the source document, then try that copy.",
                 icon: "doc.text.magnifyingglass", color: .orange
             )
-        case .pdfResult(let pdf):
-            note(
-                "Under 1 MB · Original text verified",
-                detail: "\(exactBytes(pdf.originalBytes)) → \(exactBytes(pdf.data.count))",
-                icon: "checkmark.circle.fill", color: .green
-            )
-        case .jpegResult(let jpeg):
-            JPEGResultView(jpeg: jpeg)
+        case .compressed(let contents, let originalBytes, let jpegPreview):
+            if let jpegPreview {
+                JPEGResultView(jpeg: jpegPreview)
+            } else {
+                note(
+                    isJPEG ? "Under 1 MB" : "Under 1 MB · Original text verified",
+                    detail: "\(exactBytes(originalBytes)) → \(exactBytes(contents.data.count))",
+                    icon: "checkmark.circle.fill", color: .green
+                )
+            }
         case .aboveLimit(let bytes):
             note(
                 "Could not reach 1 MB",
-                detail: model.source?.format == .jpeg
+                detail: isJPEG
                     ? "The smallest JPEG within the quality and dimension limits was \(exactBytes(bytes))."
                     : "The smallest version that retained the original text was \(exactBytes(bytes)).",
                 icon: "exclamationmark.circle.fill", color: .orange
@@ -138,12 +201,34 @@ struct CompressionView: View {
         case .failed(let title, let detail):
             note(title, detail: detail, icon: "exclamationmark.circle.fill", color: .orange)
         }
+    }
 
-        if let message = model.saveFeedback {
+    @ViewBuilder
+    private var feedback: some View {
+        if let message = model.selectionFeedback {
             Text(message)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
+        }
+        let copies = model.savedURLs
+        if model.saveFeedback != nil || !copies.isEmpty {
+            HStack {
+                if let message = model.saveFeedback {
+                    Text(message)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                Spacer()
+                if !copies.isEmpty {
+                    Button("Show in Finder", systemImage: "folder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(copies)
+                    }
+                    .fixedSize()
+                    .disabled(model.isBusy)
+                }
+            }
         }
     }
 
@@ -153,23 +238,40 @@ struct CompressionView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
             Spacer()
-            switch model.stage {
-            case .working:
+            if model.isWorking {
                 Button("Cancel", action: model.cancel)
-            case .pdfResult, .jpegResult:
+            } else if model.isBatch {
+                if model.canCompress {
+                    Button("Compress Files", action: model.compress)
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(model.isSaving)
+                }
+                if model.canSaveBatch {
+                    let saveButton = Button("Save Copies…", action: model.chooseOutputFolder)
+                        .disabled(model.isSaving)
+                    if model.canCompress {
+                        saveButton.buttonStyle(.bordered)
+                    } else {
+                        saveButton
+                            .buttonStyle(.borderedProminent)
+                            .keyboardShortcut(.defaultAction)
+                    }
+                }
+            } else if model.items.first?.stage.contents != nil {
                 Button("Save Copy…", action: model.save)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-            case .ready:
-                Button("Compress") { model.compress() }
+                    .disabled(model.isSaving)
+            } else if model.items.isEmpty || model.canCompress {
+                Button("Compress", action: model.compress)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(model.source == nil)
-            case .alreadySmall, .noText, .aboveLimit, .inputTooLarge, .failed:
-                EmptyView()
+                    .disabled(!model.canCompress)
             }
         }
         .controlSize(.large)
+        .disabled(model.isSelecting)
     }
 
     private func note(_ title: String, detail: String, icon: String, color: Color) -> some View {
@@ -192,154 +294,58 @@ struct CompressionView: View {
     }
 }
 
+private struct BatchProgressView: View {
+    let progress: CompressionModel.BatchProgress
+    let isWorking: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Text("\(progress.percent)%")
+                    .font(.callout.monospacedDigit())
+                    .accessibilityHidden(true)
+            }
+            ProgressView(value: progress.fraction)
+                .accessibilityLabel("Batch compression progress")
+                .accessibilityValue("\(progress.percent) percent")
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var title: String {
+        if isWorking { return "Compressing files…" }
+        if progress.remaining > 0 { return "Files remaining" }
+        return progress.compressed == progress.total ? "All files compressed" : "Compression finished"
+    }
+
+    private var detail: String {
+        var parts = ["\(progress.compressed) of \(progress.total) compressed"]
+        if progress.failed > 0 { parts.append("\(progress.failed) unsuccessful") }
+        if progress.skipped > 0 { parts.append("\(progress.skipped) already under 1 MB") }
+        return parts.joined(separator: " · ")
+    }
+}
+
 func exactBytes(_ bytes: Int) -> String {
     "\(bytes.formatted(.number.locale(Locale(identifier: "en_US")))) bytes"
 }
 
-@MainActor
-private final class CompressionModel: ObservableObject {
-    enum Stage: Sendable {
-        case ready
-        case working
-        case alreadySmall(Int)
-        case noText
-        case pdfResult(CompressedPDF)
-        case jpegResult(CompressedJPEG)
-        case aboveLimit(Int)
-        case inputTooLarge(CompressionFile.Format)
-        case failed(title: String, detail: String)
-    }
-
-    @Published private(set) var source: CompressionFile?
-    @Published private(set) var stage = Stage.ready
-    @Published private(set) var saveFeedback: String?
-    @Published var isDropTarget = false
-    @Published private var job: Task<Void, Never>?
-
-    var isWorking: Bool { job != nil }
-
-    var sourceIcon: String {
-        switch source?.format {
-        case .pdf: "doc.fill"
-        case .jpeg: "photo"
-        case nil: "tray.and.arrow.down"
-        }
-    }
-
-    var fileDetail: String {
-        guard let source else { return "One file at a time" }
-        guard let size = source.size else { return source.format.label }
-        return exactBytes(size)
-    }
-
-    func chooseFile() {
-        let panel = NSOpenPanel()
-        panel.title = "Choose a PDF or JPEG"
-        panel.prompt = "Choose"
-        panel.allowedContentTypes = [.pdf, .jpeg]
-        panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            select(url)
-        }
-    }
-
-    @discardableResult
-    func select(_ url: URL) -> Bool {
-        guard !isWorking, let file = CompressionFile(url) else { return false }
-        source = file
-        stage = (file.size ?? 0) > file.format.inputByteLimit ? .inputTooLarge(file.format) : .ready
-        saveFeedback = nil
-        return true
-    }
-
-    func open(_ url: URL) {
-        guard !isWorking else {
-            saveFeedback = "Finish or cancel the current compression, then try again."
-            return
-        }
-        if select(url) { compress() }
-    }
-
-    func compress() {
-        guard let source, job == nil, case .ready = stage else { return }
-        stage = .working
-        saveFeedback = nil
-        let worker = Task.detached(priority: .userInitiated) { () async throws -> Stage in
-            switch source.format {
-            case .pdf:
-                switch try await PDFCompressor.compress(source.url) {
-                case .alreadyBelowLimit(let data): return .alreadySmall(data.count)
-                case .compressed(let pdf): return .pdfResult(pdf)
-                case .noText: return .noText
-                case .aboveLimit(let bytes): return .aboveLimit(bytes)
-                }
-            case .jpeg:
-                switch try JPEGCompressor.compress(source.url) {
-                case .alreadyBelowLimit(let data): return .alreadySmall(data.count)
-                case .compressed(let jpeg): return .jpegResult(jpeg)
-                case .aboveLimit(let bytes): return .aboveLimit(bytes)
-                }
-            }
-        }
-        job = Task {
-            defer { job = nil }
-            do {
-                let outcome = try await withTaskCancellationHandler {
-                    try await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
-                try Task.checkCancellation()
-                stage = outcome
-            } catch is CancellationError {
-                stage = .ready
-            } catch CompressionFile.InputError.inputTooLarge(let format) {
-                stage = .inputTooLarge(format)
-            } catch let error as PDFCompressionError {
-                stage = .failed(title: error.title, detail: error.localizedDescription)
-            } catch {
-                stage = .failed(title: "Could not process this \(source.format.label)", detail: error.localizedDescription)
-            }
-        }
-    }
-
-    func cancel() {
-        job?.cancel()
-    }
-
-    func save() {
-        guard let source else { return }
-        let data: Data
-        switch stage {
-        case .pdfResult(let pdf): data = pdf.data
-        case .jpegResult(let jpeg): data = jpeg.data
-        default: return
-        }
-        let panel = NSSavePanel()
-        panel.title = "Save a \(source.format.label) copy"
-        panel.prompt = "Save"
-        panel.allowedContentTypes = [source.format.contentType]
-        panel.directoryURL = source.url.deletingLastPathComponent()
-        panel.nameFieldStringValue = "\(source.url.deletingPathExtension().lastPathComponent)-under-1MB.\(source.format.copyExtension)"
-        let finish: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let destination = panel.url else { return }
-            do {
-                try source.saveCopy(data, to: destination)
-                self.saveFeedback = "Saved \(destination.lastPathComponent)."
-            } catch {
-                self.saveFeedback = error.localizedDescription
-            }
-        }
-        if let window = NSApp.keyWindow {
-            panel.beginSheetModal(for: window, completionHandler: finish)
-        } else {
-            panel.begin(completionHandler: finish)
-        }
-    }
-}
-
 private struct CompressionViewPreview: PreviewProvider {
     static var previews: some View {
-        CompressionView().frame(width: 610, height: 500)
+        Group {
+            CompressionView()
+                .previewDisplayName("Empty")
+            BatchProgressView(progress: .init(total: 6, compressed: 3), isWorking: true)
+                .padding(28)
+                .previewDisplayName("Batch Progress")
+            BatchProgressView(progress: .init(total: 6, compressed: 5, failed: 1), isWorking: false)
+                .padding(28)
+                .previewDisplayName("Batch Results")
+        }
+        .frame(width: 610, height: 500)
     }
 }

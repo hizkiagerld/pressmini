@@ -17,24 +17,31 @@
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1</string>
+    <string>0.1.2</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>4</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionAttributes</key>
         <dict>
+            <!-- Some providers advertise a file URL without the document type.
+                 Resolve these in the handler while rejecting known unrelated formats here. -->
             <key>NSExtensionActivationRule</key>
-            <string>extensionItems.@count == 1 AND SUBQUERY(
+            <string>extensionItems.@count > 0 AND SUBQUERY(
                 extensionItems, $item,
-                $item.attachments.@count == 1 AND SUBQUERY(
+                $item.attachments.@count > 0 AND SUBQUERY(
                     $item.attachments, $attachment,
                     ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" OR
-                    ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.jpeg"
-                ).@count == 1
-            ).@count == 1</string>
+                    ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.jpeg" OR
+                    (ANY $attachment.registeredTypeIdentifiers == "public.file-url" AND
+                        SUBQUERY($attachment.registeredTypeIdentifiers, $type,
+                            $type IN {"public.file-url", "public.url", "public.item", "public.data",
+                                      "public.content", "public.image"} OR $type BEGINSWITH "dyn."
+                        ).@count == $attachment.registeredTypeIdentifiers.@count)
+                ).@count == $item.attachments.@count
+            ).@count == extensionItems.@count</string>
             <key>NSExtensionServiceAllowsFinderPreviewItem</key>
             <true/>
             <key>NSExtensionServiceFinderPreviewLabel</key>

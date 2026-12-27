@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 struct CompressedJPEG: Sendable {
-    let data: Data
+    let contents: CompressionFile.Contents
     let originalBytes: Int
     let originalWidth: Int
     let originalHeight: Int
@@ -12,7 +12,7 @@ struct CompressedJPEG: Sendable {
 }
 
 enum JPEGCompressionOutcome: Sendable {
-    case alreadyBelowLimit(Data)
+    case alreadyBelowLimit(CompressionFile.Contents)
     case compressed(CompressedJPEG)
     case aboveLimit(smallestBytes: Int)
 }
@@ -70,7 +70,8 @@ enum JPEGCompressor {
 
     static func compress(_ input: URL) throws -> JPEGCompressionOutcome {
         try Task.checkCancellation()
-        let original = try CompressionFile.readInput(input, as: .jpeg)
+        let inputContents = try CompressionFile.readInput(input, as: .jpeg)
+        let original = inputContents.data
         guard hasJPEGEndMarker(original),
               let source = CGImageSourceCreateWithData(original as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.jpeg.identifier,
@@ -102,7 +103,7 @@ enum JPEGCompressor {
             }
             try Task.checkCancellation()
             if original.count < CompressionFile.byteLimit {
-                return .alreadyBelowLimit(original)
+                return .alreadyBelowLimit(inputContents)
             }
 
             for quality in qualities {
@@ -122,7 +123,7 @@ enum JPEGCompressor {
                 }
                 try Task.checkCancellation()
                 return .compressed(CompressedJPEG(
-                    data: data, originalBytes: original.count, originalWidth: width,
+                    contents: inputContents.replacingData(with: data), originalBytes: original.count, originalWidth: width,
                     originalHeight: height, quality: quality, preview: decoded
                 ))
             }
