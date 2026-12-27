@@ -40,11 +40,7 @@ private struct ActionRequest: @unchecked Sendable {
         for provider in attachments {
             guard let url = await Self.loadURL(from: provider), url.isFileURL else { continue }
             if url.startAccessingSecurityScopedResource() { scoped.append(url) }
-            guard let source = CompressionFile(url) else { continue }
-            // For batches the worker reports size errors alongside other per-file failures.
-            if attachments.count == 1, let size = source.size, size > source.format.inputByteLimit {
-                throw CompressionFile.InputError.inputTooLarge(source.format)
-            }
+            guard CompressionFile(url) != nil else { continue }
             urls.append(url)
         }
         guard !urls.isEmpty else { throw ActionError.invalidSelection }
@@ -66,14 +62,23 @@ private struct ActionRequest: @unchecked Sendable {
     @MainActor
     private static func loadURL(from provider: NSItemProvider) async -> URL? {
         let types = provider.registeredTypeIdentifiers
-        guard let type = types.first(where: { $0 == UTType.fileURL.identifier })
-            ?? types.first(where: supports) else { return nil }
-        return await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
-                let url = (item as? URL) ?? (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-                continuation.resume(returning: url)
+        let fileURL = UTType.fileURL.identifier
+        let candidates = types.filter { $0 == fileURL } + types.filter(supports)
+        for type in candidates {
+            let url: URL? = await withCheckedContinuation { continuation in
+                provider.loadItem(forTypeIdentifier: type, options: nil) { item, _ in
+                    if let url = item as? URL {
+                        continuation.resume(returning: url)
+                    } else if type == fileURL, let data = item as? Data {
+                        continuation.resume(returning: URL(dataRepresentation: data, relativeTo: nil))
+                    } else {
+                        continuation.resume(returning: nil)
+                    }
+                }
             }
+            if let url, url.isFileURL { return url }
         }
+        return nil
     }
 
     private static func supports(_ identifier: String) -> Bool {

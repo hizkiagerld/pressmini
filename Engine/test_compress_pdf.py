@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from PIL import ImageCms
+from PIL import Image, ImageCms, ImageDraw
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (
     ArrayObject, DecodedStreamObject, DictionaryObject, IndirectObject, NameObject, NumberObject,
@@ -95,6 +95,52 @@ class CompressionTests(unittest.TestCase):
             )
             self.assertEqual(images(original)["/Logo"].get_data(), images(compressed)["/Logo"].get_data())
             self.assertEqual(images(compressed)["/Photo"]["/Filter"], "/DCTDecode")
+
+    def test_preserves_small_labels_and_colors_in_a_second_page_diagram(self):
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            copy = Path(directory) / "copy.pdf"
+            sample_pdf(source, with_text=True)
+            writer = PdfWriter(clone_from=source)
+            photo = writer.pages[0]["/Resources"]["/XObject"]["/Photo"]
+            page = writer.add_blank_page(width=612, height=792)
+            diagram = Image.new("RGB", (2100, 800), "white")
+            draw = ImageDraw.Draw(diagram)
+            for y in range(10, 790, 15):
+                draw.line((10, y, 2080, y), fill="green", width=1)
+                draw.text((10, y + 1), "Small label %d" % y, fill="black")
+            # A dense, two-color region makes the image large enough to recompress.
+            dots = Image.frombytes("1", (2000, 120), random.Random(13).randbytes(30000))
+            diagram.paste(dots, (50, 640))
+            graphic = stream(diagram.tobytes(), {
+                "/Type": NameObject("/XObject"), "/Subtype": NameObject("/Image"),
+                "/Width": NumberObject(diagram.width), "/Height": NumberObject(diagram.height),
+                "/BitsPerComponent": NumberObject(8), "/ColorSpace": photo["/ColorSpace"],
+            })
+            page[NameObject("/Resources")] = DictionaryObject({
+                NameObject("/XObject"): DictionaryObject({NameObject("/Chart"): writer._add_object(graphic)})
+            })
+            page[NameObject("/Contents")] = writer._add_object(stream(b"q 525 0 0 200 40 400 cm /Chart Do Q", {}))
+            writer.write(source)
+
+            self.assertEqual(compress(source, copy)["status"], "compressed")
+            self.assertLess(copy.stat().st_size, LIMIT)
+            output = PdfReader(copy)
+            self.assertEqual(page_content(output), page_content(PdfReader(source)))
+            chart = output.pages[1]["/Resources"]["/XObject"]["/Chart"]
+            self.assertEqual((chart["/Width"], chart["/Height"]), diagram.size)
+            self.assertEqual(chart["/Filter"], "/FlateDecode")
+            space = chart["/ColorSpace"]
+            self.assertEqual(space[0], "/Indexed")
+            self.assertEqual(space[1][0], "/ICCBased")
+            palette = space[3].original_bytes
+            self.assertEqual(len(palette), (space[2] + 1) * 3)
+            decoded = Image.frombytes("P", diagram.size, chart.get_data())
+            decoded.putpalette(palette)
+            # The one-pixel green rule and the dark text must survive quantization.
+            rgb = decoded.convert("RGB")
+            self.assertEqual(rgb.getpixel((20, 10)), (0, 128, 0))
+            self.assertLess(rgb.crop((10, 11, 100, 25)).convert("L").getextrema()[0], 30)
 
     def test_rejects_image_only_source(self):
         with TemporaryDirectory() as directory:

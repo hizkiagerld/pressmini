@@ -7,11 +7,11 @@ struct CompressionSelection: Sendable {
 
     private(set) var files: [(file: CompressionFile, size: Int?)] = []
     private(set) var isBatch: Bool
-    private var smallCount = 0
+    private(set) var underLimitCount = 0
     private var unsupportedCount = 0
     private var unreadableFolders = 0
 
-    var exceedsFileLimit: Bool { files.count > CompressionBatch.maximumFileCount }
+    var exceedsFileLimit: Bool { files.count + underLimitCount > CompressionBatch.maximumFileCount }
 
     init(urls: [URL]) {
         isBatch = urls.count > 1
@@ -40,8 +40,8 @@ struct CompressionSelection: Sendable {
 
     var feedback: String? {
         var messages: [String] = []
-        if smallCount > 0 {
-            messages.append(smallCount == 1 ? "1 file already under 1 MB." : "\(smallCount) files already under 1 MB.")
+        if underLimitCount > 0 && files.isEmpty {
+            messages.append(Self.underLimitMessage(for: underLimitCount))
         }
         if unsupportedCount > 0 {
             messages.append(unsupportedCount == 1 ? "1 unavailable or unsupported file skipped." : "\(unsupportedCount) unavailable or unsupported files skipped.")
@@ -61,6 +61,10 @@ struct CompressionSelection: Sendable {
         return values.isRegularFile == true && !isUnderLimit(values.fileSize) && CompressionFile(url) != nil
     }
 
+    static func underLimitMessage(for count: Int) -> String {
+        count == 1 ? "Your selected file is already under 1 MB." : "\(count) selected files are already under 1 MB."
+    }
+
     private mutating func addFile(
         _ url: URL, values: URLResourceValues?, seen: inout Set<URL>, countUnsupported: Bool
     ) {
@@ -71,7 +75,7 @@ struct CompressionSelection: Sendable {
         }
         let size = values?.fileSize
         if Self.isUnderLimit(size) {
-            smallCount += 1
+            underLimitCount += 1
         } else {
             files.append((file, size))
         }

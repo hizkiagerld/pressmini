@@ -2,17 +2,18 @@
 
 import argparse
 from dataclasses import dataclass
+from functools import cached_property
 from io import BytesIO
 import json
 from pathlib import Path
 import sys
 import zlib
 
-from PIL import Image
+from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter, Transformation
 from pypdf.errors import PyPdfError
 from pypdf.generic import (
-    ArrayObject, ContentStream, DictionaryObject, EncodedStreamObject, IndirectObject,
+    ArrayObject, ByteStringObject, ContentStream, DictionaryObject, EncodedStreamObject, IndirectObject,
     NameObject, NumberObject,
 )
 
@@ -21,6 +22,11 @@ LIMIT = 1_000_000
 PROFILES = (
     (1600, 85), (1250, 79), (1000, 73), (800, 67),
     (650, 61), (530, 55), (440, 49), (410, 48), (360, 44),
+)
+# For flat artwork, reduce the palette before reducing the pixel dimensions.
+DIAGRAM_PROFILES = (
+    (3000, 128), (3000, 96), (2400, 80), (2100, 64), (1800, 64), (1500, 56),
+    (1250, 48), (1000, 48), (820, 48), (650, 48), (540, 48), (430, 48),
 )
 PHOTO_PROFILES = (
     (1600, 89), (1250, 86), (1050, 83), (920, 80), (850, 78),
@@ -109,6 +115,18 @@ class ImageSource:
     mask: Image.Image | None
     original_bytes: int
 
+    @cached_property
+    def is_diagram(self):
+        # Sample actual pixels: interpolation would invent colors along text edges.
+        if self.image.mode != "RGB":
+            return False
+        sample = self.image.resize((160, 120), Image.Resampling.NEAREST)
+        # Group near-identical shades left by a previous JPEG encoding.
+        sample = ImageOps.posterize(sample, 5)
+        pixels = sample.width * sample.height
+        counts = sorted(n for n, _ in sample.getcolors(pixels))
+        return sum(counts[-16:]) >= 0.70 * pixels
+
 
 def get_images(document):
     images = []
@@ -188,7 +206,7 @@ def priority_photo(document, images):
     page_area = (x1 - x0) * (y1 - y0)
     if page_area <= 0:
         return None
-    candidates = {source.number: source for source in images if source.image.mode == "RGB"}
+    candidates = {source.number: source for source in images if source.image.mode == "RGB" and not source.is_diagram}
     areas = {}
     for number, transform in image_placements(
         page.get_contents(), page.get("/Resources", DictionaryObject()).get_object(), Transformation()
@@ -205,12 +223,14 @@ def priority_photo(document, images):
     return candidates[max(areas, key=areas.get)] if areas else None
 
 
-def replace_image(obj, source, writer, max_edge, quality):
+def resized_image(source, max_edge):
+    if max(source.image.size) <= max_edge:
+        return source.image, None
     image = source.image.copy()
-    if source.mask is not None and max(image.size) > max_edge:
+    if source.mask is not None:
         # Filter color and alpha together to preserve translucent edges.
         if image.mode != "RGB":
-            return
+            return None, None
         image.putalpha(source.mask)
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
         alpha = image.getchannel("A")
@@ -219,6 +239,10 @@ def replace_image(obj, source, writer, max_edge, quality):
         image.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
         alpha = None
 
+    return image, alpha
+
+
+def jpeg_bytes(image, quality):
     jpeg = BytesIO()
     # High-detail images can exceed Pillow's optimized JPEG encoder buffer.
     try:
@@ -226,19 +250,47 @@ def replace_image(obj, source, writer, max_edge, quality):
     except OSError:
         jpeg = BytesIO()
         image.save(jpeg, format="JPEG", quality=quality, subsampling=0)
-    image_bytes = jpeg.getvalue()
+    return jpeg.getvalue()
+
+
+def replace_image(obj, source, writer, profile, diagram_profile):
+    indexed = diagram_profile is not None and source.is_diagram
+    max_edge = diagram_profile[0] if indexed else profile[0]
+    image, alpha = resized_image(source, max_edge)
+    if image is None:
+        return
+    palette = None
+    if indexed:
+        # Store a color index per pixel, without JPEG blocks or dithering noise.
+        # Retain the original RGB color space, including its ICC profile.
+        # Start with fine shading. The faster octree groups noisy JPEG shades
+        # together on tighter budgets, improving compression of flat regions.
+        colors = diagram_profile[1]
+        method = Image.Quantize.MEDIANCUT if diagram_profile == DIAGRAM_PROFILES[0] else Image.Quantize.FASTOCTREE
+        reduced = image.quantize(colors=colors, method=method, dither=Image.Dither.NONE)
+        palette = bytes(reduced.getpalette())
+        image_bytes = zlib.compress(reduced.tobytes())
+    else:
+        image_bytes = jpeg_bytes(image, quality=profile[1])
     mask_bytes = b""
     if alpha is not None:
         mask_bytes = zlib.compress(alpha.tobytes(), level=9)
     elif source.mask is not None:
         mask_bytes = obj["/SMask"]._data
-    if len(image_bytes) + len(mask_bytes) >= source.original_bytes:
+    # Inline palettes are serialized as hex strings.
+    palette_size = 2 * len(palette) + 32 if palette else 0
+    if len(image_bytes) + len(mask_bytes) + palette_size >= source.original_bytes:
         return
 
-    # pypdf's public stream setter cannot assign JPEG bytes to an existing object.
+    # pypdf's public setter cannot assign pre-encoded bytes to an existing stream.
     obj._data = image_bytes
     obj.decoded_self = None
-    obj[NameObject("/Filter")] = NameObject("/DCTDecode")
+    obj[NameObject("/Filter")] = NameObject("/FlateDecode" if indexed else "/DCTDecode")
+    if palette:
+        obj[NameObject("/ColorSpace")] = ArrayObject([
+            NameObject("/Indexed"), obj.raw_get("/ColorSpace"),
+            NumberObject(len(palette) // 3 - 1), ByteStringObject(palette),
+        ])
     obj[NameObject("/Width")] = NumberObject(image.width)
     obj[NameObject("/Height")] = NumberObject(image.height)
     if "/DecodeParms" in obj:
@@ -257,7 +309,7 @@ def replace_image(obj, source, writer, max_edge, quality):
         obj[NameObject("/SMask")] = writer._add_object(mask)
 
 
-def serialize(document, images=(), profile=None, photo=None, photo_profile=None):
+def serialize(document, images=(), profile=None, photo=None, photo_profile=None, *, diagram_profile=None):
     writer = PdfWriter(clone_from=document)
     if profile is not None:
         # Clone assigns new object numbers. Its translation table maps them to the source.
@@ -267,7 +319,7 @@ def serialize(document, images=(), profile=None, photo=None, photo_profile=None)
             settings = photo_profile if source is photo else profile
             if target is not None and settings is not None:
                 obj = writer.get_object(target)
-                replace_image(obj, source, writer, *settings)
+                replace_image(obj, source, writer, settings, diagram_profile)
     # Repoint references before pruning, so a shared color profile remains reachable.
     writer.compress_identical_objects(remove_unreferenced=False)
     writer.compress_identical_objects(remove_duplicates=False)
@@ -296,7 +348,7 @@ def verifies(candidate, original):
     return True
 
 
-def sharpen_photo(document, original, images, profile, baseline):
+def sharpen_photo(document, original, images, profile, baseline, diagram_profile=None):
     photo = priority_photo(document, images)
     if photo is None:
         return baseline
@@ -308,12 +360,31 @@ def sharpen_photo(document, original, images, profile, baseline):
         if min(edge, original_edge) >= min(base_edge, original_edge) and quality > base_quality
     ]
     index = PROFILES.index(profile)
+    # Hold the diagram settings fixed while trying higher-quality portraits.
     for other_images in PROFILES[index:index + 2]:
         for photo_profile in (None, *options):
-            candidate = serialize(document, images, other_images, photo, photo_profile)
+            candidate = serialize(
+                document, images, other_images, photo, photo_profile, diagram_profile=diagram_profile
+            )
             if len(candidate) < LIMIT and verifies(candidate, original):
                 return candidate
     return baseline
+
+
+def compression_passes(document):
+    # Try deduplication alone before decoding embedded images.
+    yield (), None, None
+    images = list(get_images(document))
+    if not images:
+        return
+    if any(image.is_diagram for image in images):
+        for index, diagram_profile in enumerate(DIAGRAM_PROFILES):
+            yield images, PROFILES[min(index, len(PROFILES) - 1)], diagram_profile
+        # Retain the original minimum JPEG profile for exceptionally dense artwork.
+        yield images, PROFILES[-1], None
+    else:
+        for profile in PROFILES:
+            yield images, profile, None
 
 
 def compress(source, destination):
@@ -339,13 +410,8 @@ def compress(source, destination):
 
     smallest = original_size
     rejected_under_limit = False
-    images = None
-    for profile in (None, *PROFILES):
-        if profile is not None and images is None:
-            images = list(get_images(document))
-            if not images:
-                break
-        candidate = serialize(document, images or (), profile)
+    for images, profile, diagram_profile in compression_passes(document):
+        candidate = serialize(document, images, profile, diagram_profile=diagram_profile)
         if len(candidate) >= smallest:
             continue
         if not verifies(candidate, original):
@@ -354,7 +420,7 @@ def compress(source, destination):
         smallest = len(candidate)
         if smallest < LIMIT:
             if profile is not None:
-                candidate = sharpen_photo(document, original, images, profile, candidate)
+                candidate = sharpen_photo(document, original, images, profile, candidate, diagram_profile)
             destination.write_bytes(candidate)
             return {"status": "compressed", "bytes": len(candidate)}
     if rejected_under_limit:

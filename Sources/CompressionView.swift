@@ -11,8 +11,14 @@ struct CompressionView: View {
             if !model.isSelecting {
                 if model.isBatch {
                     let progress = model.batchProgress
-                    if model.isWorking || progress.remaining < progress.total {
+                    if model.hasStartedCompression {
                         BatchProgressView(progress: progress, isWorking: model.isWorking)
+                    } else if progress.failed > 0 {
+                        Text(progress.failed == 1
+                             ? "1 file exceeds its format’s size limit."
+                             : "\(progress.failed) files exceed their format’s size limit.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
                 } else if let item = model.items.first {
                     status(for: item)
@@ -25,16 +31,31 @@ struct CompressionView: View {
         }
         .padding(28)
         .background(Color(nsColor: .windowBackgroundColor))
+        .contentShape(Rectangle())
+        .dropDestination(for: URL.self) { urls, _ in
+            model.select(urls)
+        } isTargeted: { model.isDropTarget = $0 && !model.isBusy }
         .onOpenURL { model.open($0) }
         .onDisappear { model.cancel() }
         .alert(
-            CompressionBatch.limitMessage,
+            model.selectionAlert?.title ?? "",
             isPresented: Binding(
-                get: { model.showsSelectionLimit },
-                set: { if !$0 { model.dismissSelectionLimit() } }
-            )
-        ) {
-            Button("OK", action: model.dismissSelectionLimit)
+                get: { model.selectionAlert != nil },
+                set: { if !$0 { model.discardSelection() } }
+            ),
+            presenting: model.selectionAlert
+        ) { alert in
+            switch alert {
+            case .tooManyFiles, .allUnderLimit:
+                Button("OK", action: model.discardSelection)
+            case .skipUnderLimit:
+                Button("Yes", action: model.compressRemainingFiles)
+                Button("No", role: .cancel, action: model.discardSelection)
+            }
+        } message: { alert in
+            if case .skipUnderLimit = alert {
+                Text("Compress only the remaining files that are 1 MB or larger?")
+            }
         }
     }
 
@@ -100,9 +121,6 @@ struct CompressionView: View {
                 )
                 .allowsHitTesting(false)
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            model.select(urls)
-        } isTargeted: { model.isDropTarget = $0 && !model.isBusy }
     }
 
     private var pickerIcon: String {
@@ -117,7 +135,7 @@ struct CompressionView: View {
     private var pickerTitle: String {
         if model.isSelecting { return "Checking selection…" }
         if model.isBatch {
-            let count = model.items.count
+            let count = model.items.count + model.underLimitCount
             return count == 1 ? "1 file selected" : "\(count) files selected"
         }
         return model.items.first?.file.url.lastPathComponent ?? "Drop files or folders here"

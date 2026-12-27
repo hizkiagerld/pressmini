@@ -4,6 +4,21 @@ import UniformTypeIdentifiers
 
 @MainActor
 final class CompressionModel: ObservableObject {
+    enum SelectionAlert {
+        case tooManyFiles
+        case allUnderLimit(Int)
+        case skipUnderLimit(Int)
+
+        var title: String {
+            switch self {
+            case .tooManyFiles: CompressionBatch.limitMessage
+            case .allUnderLimit(let count): CompressionSelection.underLimitMessage(for: count)
+            case .skipUnderLimit(let count):
+                count == 1 ? "1 selected file is already under 1 MB." : CompressionSelection.underLimitMessage(for: count)
+            }
+        }
+    }
+
     enum Stage: Sendable {
         case ready
         case working
@@ -55,10 +70,12 @@ final class CompressionModel: ObservableObject {
 
     @Published private(set) var items: [Item] = []
     @Published private(set) var isBatch = false
+    @Published private(set) var underLimitCount = 0
+    @Published private(set) var hasStartedCompression = false
     @Published private(set) var selectionFeedback: String?
     @Published private(set) var saveFeedback: String?
     @Published private(set) var isSaving = false
-    @Published private(set) var showsSelectionLimit = false
+    @Published private(set) var selectionAlert: SelectionAlert?
     @Published var isDropTarget = false
     @Published private var isChoosingFiles = false
     @Published private var selectionJob: Task<Void, Never>?
@@ -66,7 +83,7 @@ final class CompressionModel: ObservableObject {
 
     var isSelecting: Bool { selectionJob != nil }
     var isWorking: Bool { job != nil }
-    var isBusy: Bool { isChoosingFiles || isSelecting || isWorking || isSaving || showsSelectionLimit }
+    var isBusy: Bool { isChoosingFiles || isSelecting || isWorking || isSaving || selectionAlert != nil }
     var canCompress: Bool { items.contains { $0.stage.isReady } }
     var savedURLs: [URL] { items.compactMap(\.savedURL) }
     var canSaveBatch: Bool { items.contains { $0.hasUnsavedCopy } }
@@ -117,25 +134,34 @@ final class CompressionModel: ObservableObject {
             selectionJob = nil
             guard !Task.isCancelled else { return }
             if selection.exceedsFileLimit {
-                showsSelectionLimit = true
+                selectionAlert = .tooManyFiles
                 return
             }
             items = selection.files.map { Item(file: $0.file, size: $0.size) }
             isBatch = selection.isBatch && !items.isEmpty
-            selectionFeedback = selection.feedback
+            underLimitCount = selection.underLimitCount
+            hasStartedCompression = false
             saveFeedback = nil
+            if !compressWhenReady && selection.files.isEmpty && selection.underLimitCount > 0 {
+                selectionAlert = .allUnderLimit(selection.underLimitCount)
+                return
+            }
+            selectionFeedback = selection.feedback
             if compressWhenReady { compress() }
         }
         return true
     }
 
-    func dismissSelectionLimit() {
-        guard showsSelectionLimit else { return }
+    func discardSelection() {
+        guard selectionAlert != nil else { return }
         items = []
         isBatch = false
+        underLimitCount = 0
+        hasStartedCompression = false
+        isDropTarget = false
         selectionFeedback = nil
         saveFeedback = nil
-        showsSelectionLimit = false
+        selectionAlert = nil
     }
 
     func open(_ url: URL) {
@@ -148,6 +174,22 @@ final class CompressionModel: ObservableObject {
 
     func compress() {
         guard !isBusy, canCompress else { return }
+        if underLimitCount > 0 {
+            selectionAlert = .skipUnderLimit(underLimitCount)
+            return
+        }
+        startCompression()
+    }
+
+    func compressRemainingFiles() {
+        guard case .skipUnderLimit = selectionAlert else { return }
+        underLimitCount = 0
+        selectionAlert = nil
+        startCompression()
+    }
+
+    private func startCompression() {
+        hasStartedCompression = true
         saveFeedback = nil
         let showsJPEGPreview = !isBatch
         let pending = items.indices.filter { items[$0].stage.isReady }

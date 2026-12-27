@@ -17,20 +17,29 @@ final class FinderWorker: NSObject, NSApplicationDelegate {
                 .deletingLastPathComponent() // Helpers
                 .deletingLastPathComponent() // App's Contents
                 .appendingPathComponent("Resources/Engine", isDirectory: true)
-            let alert = NSAlert()
-            alert.alertStyle = .warning
             do {
                 let summary = try await FinderCompression.run(
                     urls, engine: engine, unavailable: UserDefaults.standard.integer(forKey: "PressMiniUnavailableFiles")
-                )
-                guard summary.hasFailures else { return }
-                alert.messageText = summary.message
-                alert.informativeText = summary.detail
+                ) { warning in
+                    self.showWarning(warning.title, detail: warning.detail)
+                }
+                if summary.hasFailures {
+                    showWarning(summary.message, detail: summary.detail)
+                }
             } catch {
-                alert.messageText = error.localizedDescription
+                showWarning(error.localizedDescription)
             }
-            application.activate()
-            alert.runModal()
         }
+    }
+
+    private func showWarning(_ title: String, detail: String = "") {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        NSApp.activate()
+        alert.window.level = .floating
+        alert.runModal()
     }
 }

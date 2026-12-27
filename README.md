@@ -4,7 +4,7 @@ PressMini PDF is a macOS prototype for compressing PDFs and JPEGs to **less than
 
 The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,000,000 bytes)** for JPG and JPEG. If a file exceeds its format's limit, the app shows a warning before compression.
 
-The app's file picker disables inputs under **1 MB (1,000,000 bytes)**. The app also skips those files when you drop them into the window or select their folder.
+The app's file picker disables inputs under **1 MB (1,000,000 bytes)**. If all selected files are under 1 MB, the app shows an alert. Click **OK** to clear the selection.
 
 ## Compress a PDF
 
@@ -16,7 +16,7 @@ The app's file picker disables inputs under **1 MB (1,000,000 bytes)**. The app 
 
 The app treats 1 MB as **1,000,000 bytes** and requires the result to be strictly smaller. It checks the extracted text and page content against the source. It also checks the page count, page geometry, and annotation types before offering a copy.
 
-The app reduces the size of embedded images. It tries to keep the most prominent photo on the first page sharper within the size limit. Photos and screenshots may still lose detail.
+The app looks for diagrams and screenshots with large areas of flat color. It tries a smaller color palette before reducing their resolution so small labels and thin lines stay clearer. It also tries to keep the most prominent photo on the first page sharp. Detailed images can still lose color or resolution to fit the size limit.
 
 If the source has no selectable text, export a text-based PDF from the original document. The app reports when it cannot reach the limit while preserving the source text.
 
@@ -37,6 +37,8 @@ If your JPEG is already below 1,000,000 bytes, you can use the original. The app
 2. Click **Compress Files** and check the overall progress.
 3. Click **Save Copies…** and choose a folder for the compressed copies.
 
+The selection limit is 50 PDFs and JPEGs, including files under 1 MB. If some files are already under 1 MB, **Compress Files** asks whether to continue. Click **Yes** to process only the remaining files or **No** to clear the selection. The progress bar appears once compression starts.
+
 After **Save Copy…** or **Save Copies…**, click **Show in Finder** to select the copies saved for the current selection. This includes numbered copies and excludes files that failed to save.
 
 Selecting a folder adds compatible files directly inside it. The app compresses up to three files at a time. The progress bar reaches 100% when every queued file has passed verification. If some files fail, the summary shows how many, and you can save the copies that passed.
@@ -52,6 +54,8 @@ Open the built app once to register its bundled Finder Action Extension.
 3. Find each copy in its original file’s folder. No save dialog is required.
 
 The action processes up to three files at a time. It saves `report.pdf` as `report_compressed.pdf` and uses `report (2)_compressed.pdf` if the first name is taken. It preserves the original extension, including `.jpeg` and `.JPG`.
+
+Before compression, PressMini warns you if any PDF exceeds 10 MB or any JPEG exceeds 20 MB. Click **OK** to skip oversized files and process the rest. If every file exceeds its limit, no copies are created.
 
 The same rules apply to single and multiple Finder selections. Valid files already under 1 MB are copied unchanged. If a file fails, processing continues. A summary reports failures and the successful copies stay in place. A selection over 50 files is rejected before compression starts.
 
