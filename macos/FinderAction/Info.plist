@@ -17,17 +17,17 @@
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.3</string>
+    <string>0.1.5</string>
     <key>CFBundleVersion</key>
-    <string>5</string>
+    <string>7</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSExtension</key>
     <dict>
         <key>NSExtensionAttributes</key>
         <dict>
-            <!-- Some providers advertise a file URL without the document type.
-                 Resolve these in the handler while rejecting known unrelated formats here. -->
+            <!-- Finder rejects a nested SUBQUERY over type identifiers.
+                 Resolve URL-only providers in the handler. -->
             <key>NSExtensionActivationRule</key>
             <string>extensionItems.@count > 0 AND SUBQUERY(
                 extensionItems, $item,
@@ -37,10 +37,9 @@
                     ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.jpeg" OR
                     ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.png" OR
                     (ANY $attachment.registeredTypeIdentifiers == "public.file-url" AND
-                        SUBQUERY($attachment.registeredTypeIdentifiers, $type,
-                            $type IN {"public.file-url", "public.url", "public.item", "public.data",
-                                      "public.content", "public.image"} OR $type BEGINSWITH "dyn."
-                        ).@count == $attachment.registeredTypeIdentifiers.@count)
+                        ($attachment.registeredTypeIdentifiers.@count == 1 OR
+                        ($attachment.registeredTypeIdentifiers.@count == 2 AND
+                            ANY $attachment.registeredTypeIdentifiers == "public.url")))
                 ).@count == $item.attachments.@count
             ).@count == extensionItems.@count</string>
             <key>NSExtensionServiceAllowsFinderPreviewItem</key>

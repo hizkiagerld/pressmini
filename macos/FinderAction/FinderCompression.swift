@@ -32,9 +32,10 @@ enum FinderCompression {
     struct Summary {
         let unavailable: Int
         let skipped: Int
-        var saved = 0
+        var savedURLs: [URL] = []
         var failures: [String] = []
 
+        var saved: Int { savedURLs.count }
         var hasFailures: Bool { unavailable > 0 || !failures.isEmpty }
 
         var message: String {
@@ -59,9 +60,32 @@ enum FinderCompression {
         }
     }
 
+    struct Progress {
+        let total: Int
+        let saved: Int
+        let failed: Int
+        let skipped: Int
+
+        var isFinished: Bool { saved + failed + skipped == total }
+        var percent: Int { saved * 100 / total }
+
+        init(total: Int, summary: Summary) {
+            self.total = total
+            saved = summary.saved
+            failed = summary.failures.count + summary.unavailable
+            skipped = summary.skipped
+        }
+    }
+
+    private enum CopyResult {
+        case saved(URL)
+        case failed(String)
+    }
+
     @MainActor
     static func run(
-        _ urls: [URL], engine: URL, unavailable: Int = 0, warn: (SizeWarning) -> Void
+        _ urls: [URL], engine: URL, unavailable: Int = 0,
+        onProgress: (Progress) -> Void = { _ in }, warn: (SizeWarning) -> Void
     ) async throws -> Summary {
         guard !urls.isEmpty else { throw WorkerError.invalidSelection }
         guard unavailable >= 0, urls.count <= CompressionBatch.maximumFileCount - unavailable else {
@@ -82,21 +106,23 @@ enum FinderCompression {
             warn(SizeWarning(files: oversized, remaining: eligible.count))
         }
         var summary = Summary(unavailable: unavailable, skipped: oversized.count)
-        await CompressionBatch.run(eligible, operation: { url -> String? in
+        guard !eligible.isEmpty else { return summary }
+        let total = urls.count + unavailable
+        onProgress(Progress(total: total, summary: summary))
+        await CompressionBatch.run(eligible, operation: { url -> CopyResult in
             do {
                 guard let file = CompressionFile(url) else { throw WorkerError.invalidSelection }
                 let contents = try await compress(file, engine: engine)
-                try file.saveCompressedCopy(contents)
-                return nil
+                return .saved(try file.saveCompressedCopy(contents))
             } catch {
-                return "\(url.lastPathComponent): \(error.localizedDescription)"
+                return .failed("\(url.lastPathComponent): \(error.localizedDescription)")
             }
-        }, onFinish: { _, failure in
-            if let failure {
-                summary.failures.append(failure)
-            } else {
-                summary.saved += 1
+        }, onFinish: { _, result in
+            switch result {
+            case .saved(let url): summary.savedURLs.append(url)
+            case .failed(let failure): summary.failures.append(failure)
             }
+            onProgress(Progress(total: total, summary: summary))
         })
         return summary
     }

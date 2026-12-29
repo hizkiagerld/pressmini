@@ -71,6 +71,8 @@ Open the built app once to register its bundled Finder Action Extension.
 
 The action processes up to three files at a time. It saves `report.pdf` as `report_compressed.pdf` and uses `report (2)_compressed.pdf` if the first name is taken. It preserves the original extension, including `.jpeg` and `.JPG`.
 
+The progress panel shows the percentage of selected files saved successfully. Failed and skipped files do not increase that percentage. For a single file, the bar animates until the copy is saved. Finder then selects the saved copies and PressMini plays one short sound if macOS interface sound effects are enabled. If no copies were saved, Finder keeps the original selection and PressMini plays no completion sound.
+
 Before compression, PressMini warns you if any PDF exceeds 10 MB or any JPEG or PNG exceeds 20 MB. Click **OK** to skip oversized files and process the rest. If every file exceeds its limit, no copies are created.
 
 The same rules apply to single and multiple Finder selections. Valid files already under 1 MB are copied unchanged. If a file fails, processing continues. A summary reports failures and the successful copies stay in place. A selection over 50 files is rejected before compression starts.
