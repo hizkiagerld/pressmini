@@ -36,6 +36,7 @@ xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -module-cache-path "$module_cache" -module-name PressMiniFinderWorker \
     macos/FinderAction/FinderWorker.swift macos/FinderAction/FinderCompression.swift \
+    macos/FinderAction/FinderProgressPanel.swift \
     macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
     macos/Sources/CompressionEngine.swift macos/Sources/PDFCompressor.swift \
     macos/Sources/JPEGCompressor.swift macos/Sources/PNGCompressor.swift \
