@@ -6,11 +6,9 @@ enum FinderCompression {
         let remaining: Int
 
         var title: String {
-            let pdfs = files.filter { $0.format == .pdf }.count
-            guard pdfs == 0 || pdfs == files.count else {
+            guard let format = files.first?.format, files.allSatisfy({ $0.format == format }) else {
                 return "Some files exceed the size limits"
             }
-            let format = pdfs > 0 ? CompressionFile.Format.pdf : .jpeg
             let subject = files.count == 1 ? "One \(format.label) exceeds" : "\(files.count) \(format.label)s exceed"
             return "\(subject) the \(format.inputLimitMB) MB limit"
         }
@@ -118,6 +116,11 @@ enum FinderCompression {
             case .alreadyBelowLimit(let contents): return contents
             case .aboveLimit(let bytes): throw WorkerError.aboveLimit(bytes)
             }
+        case .png:
+            switch try await PNGCompressor.compress(file.url, engineDirectory: engine) {
+            case .compressed(let contents, _, _), .alreadyBelowLimit(let contents): return contents
+            case .aboveLimit(let bytes): throw WorkerError.aboveLimit(bytes)
+            }
         }
     }
 
@@ -129,7 +132,7 @@ enum FinderCompression {
 
         var errorDescription: String? {
             switch self {
-            case .invalidSelection: "Select one or more PDF, JPG, or JPEG files."
+            case .invalidSelection: "Select one or more PDF, JPG, JPEG, or PNG files."
             case .tooManyFiles: CompressionBatch.limitMessage
             case .noText: "Export a PDF with selectable text and try again."
             case .aboveLimit(let bytes):

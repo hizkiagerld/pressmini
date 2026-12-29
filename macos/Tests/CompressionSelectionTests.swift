@@ -9,7 +9,7 @@ struct CompressionSelectionTests {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let small = directory.appendingPathComponent("Small.pdf")
-        let secondSmall = directory.appendingPathComponent("Small.jpg")
+        let secondSmall = directory.appendingPathComponent("Small.png")
         let atTarget = directory.appendingPathComponent("At target.jpg")
         let tooLarge = directory.appendingPathComponent("Too large.pdf")
         try Data([0]).write(to: small)

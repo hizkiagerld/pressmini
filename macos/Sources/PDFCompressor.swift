@@ -69,7 +69,7 @@ enum PDFCompressor {
 
     static func compress(
         _ url: URL,
-        engineDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("Engine", isDirectory: true)
+        engineDirectory: URL? = CompressionEngine.bundledDirectory
     ) async throws -> PDFCompressionOutcome {
         let inputContents = try CompressionFile.readInput(url, as: .pdf)
         let original = inputContents.data
@@ -80,19 +80,18 @@ enum PDFCompressor {
             throw PDFCompressionError.protected
         }
 
-        let fileManager = FileManager.default
-        let workingDirectory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fileManager.createDirectory(
-            at: workingDirectory, withIntermediateDirectories: false,
-            attributes: [.posixPermissions: 0o700]
-        )
-        defer { try? fileManager.removeItem(at: workingDirectory) }
-
-        let input = workingDirectory.appendingPathComponent("Input.pdf")
-        let output = workingDirectory.appendingPathComponent("Output.pdf")
-        try original.write(to: input)
-        let reply = try await runEngine(input: input, output: output, engineDirectory: engineDirectory)
-        try Task.checkCancellation()
+        let reply: EngineReply
+        let output: Data?
+        do {
+            (reply, output) = try await CompressionEngine.run(
+                script: "compress_pdf.py", input: original, fileExtension: "pdf", directory: engineDirectory
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            logger.error("PDF engine failed: \(error.localizedDescription, privacy: .private)")
+            throw PDFCompressionError.engineFailed
+        }
 
         switch reply.status {
         case .noText:
@@ -113,7 +112,7 @@ enum PDFCompressor {
             guard let bytes = reply.bytes else { throw PDFCompressionError.engineFailed }
             return .aboveLimit(smallestBytes: bytes)
         case .compressed:
-            guard let data = try? Data(contentsOf: output), data.count < CompressionFile.byteLimit,
+            guard let data = output, data.count < CompressionFile.byteLimit,
                   data.count == reply.bytes,
                   let compressed = PDFDocument(data: data),
                   preservesPageContent(from: document, in: compressed) else {
@@ -124,41 +123,6 @@ enum PDFCompressor {
                 contents: inputContents.replacingData(with: data), originalBytes: original.count
             ))
         }
-    }
-
-    private static func runEngine(input: URL, output: URL, engineDirectory: URL?) async throws -> EngineReply {
-        guard let engine = engineDirectory else { throw PDFCompressionError.engineFailed }
-        let process = Process()
-        let stdout = Pipe()
-        process.executableURL = engine.appendingPathComponent("Python/bin/python3")
-        process.arguments = ["-I", "-B", engine.appendingPathComponent("compress_pdf.py").path, input.path, output.path]
-        process.standardOutput = stdout
-        process.standardError = FileHandle.nullDevice
-        try Task.checkCancellation()
-        do {
-            try process.run()
-        } catch {
-            logger.error("Could not launch the PDF engine: \(error.localizedDescription, privacy: .private)")
-            throw PDFCompressionError.engineFailed
-        }
-        defer {
-            if process.isRunning {
-                process.terminate()
-                process.waitUntilExit()
-            }
-        }
-        while process.isRunning {
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        guard process.terminationStatus == 0 else {
-            logger.error("PDF engine exited with status \(process.terminationStatus, privacy: .public).")
-            throw PDFCompressionError.engineFailed
-        }
-        guard let reply = try? JSONDecoder().decode(EngineReply.self, from: stdout.fileHandleForReading.readDataToEndOfFile()) else {
-            logger.error("PDF engine returned an invalid response.")
-            throw PDFCompressionError.engineFailed
-        }
-        return reply
     }
 
     private static func preservesPageContent(from original: PDFDocument, in output: PDFDocument) -> Bool {

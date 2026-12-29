@@ -11,8 +11,8 @@ mkdir -p build/jpeg-prototype
 xcrun --sdk macosx swiftc -swift-version 6 -O \
   -target "$(uname -m)-apple-macos14.0" \
   -module-cache-path build/module-cache \
-  Sources/CompressionFile.swift Sources/JPEGCompressor.swift \
-  Prototypes/JPEG/compress.swift -o build/jpeg-prototype/compress-jpeg
+  macos/Sources/CompressionFile.swift macos/Sources/JPEGCompressor.swift \
+  macos/Prototypes/JPEG/compress.swift -o build/jpeg-prototype/compress-jpeg
 ```
 
 Ganti `input.jpg` dengan lokasi JPEG sumber. Pilih nama keluaran baru jika `output.jpg` sudah ada.
@@ -33,7 +33,7 @@ Skrip berikut membuat scan sintetis 300 dpi. Apple Vision memeriksa kecocokan ti
 xcrun --sdk macosx swiftc -swift-version 6 -O \
   -target "$(uname -m)-apple-macos14.0" \
   -module-cache-path build/module-cache \
-  Prototypes/JPEG/check-scan.swift -o build/jpeg-prototype/check-scan
+  macos/Prototypes/JPEG/check-scan.swift -o build/jpeg-prototype/check-scan
 
 sample_dir=$(mktemp -d "$PWD/build/jpeg-prototype/scan-test.XXXXXX")
 build/jpeg-prototype/check-scan make "$sample_dir/scan.jpeg"

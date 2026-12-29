@@ -3,13 +3,34 @@ import Foundation
 import UniformTypeIdentifiers
 
 struct CompressionFile: Sendable {
-    enum Format: Sendable {
+    enum Format: CaseIterable, Sendable {
         case pdf
         case jpeg
+        case png
 
-        var contentType: UTType { self == .pdf ? .pdf : .jpeg }
-        var copyExtension: String { self == .pdf ? "pdf" : "jpg" }
-        var label: String { self == .pdf ? "PDF" : "JPEG" }
+        static let contentTypes = allCases.map(\.contentType)
+
+        var contentType: UTType {
+            switch self {
+            case .pdf: .pdf
+            case .jpeg: .jpeg
+            case .png: .png
+            }
+        }
+        var copyExtension: String {
+            switch self {
+            case .pdf: "pdf"
+            case .jpeg: "jpg"
+            case .png: "png"
+            }
+        }
+        var label: String {
+            switch self {
+            case .pdf: "PDF"
+            case .jpeg: "JPEG"
+            case .png: "PNG"
+            }
+        }
         var inputLimitMB: Int { self == .pdf ? 10 : 20 }
         var inputByteLimit: Int { inputLimitMB * 1_000_000 }
         var inputLimitMessage: String { "Choose a \(label) that is \(inputLimitMB) MB or smaller." }
@@ -48,15 +69,12 @@ struct CompressionFile: Sendable {
             format = .pdf
         case "jpg", "jpeg":
             format = .jpeg
+        case "png":
+            format = .png
         default:
-            let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType
-            if type?.conforms(to: .pdf) == true {
-                format = .pdf
-            } else if type?.conforms(to: .jpeg) == true {
-                format = .jpeg
-            } else {
-                return nil
-            }
+            guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
+                  let detected = Format.allCases.first(where: { type.conforms(to: $0.contentType) }) else { return nil }
+            format = detected
         }
         self.url = url
     }
@@ -137,7 +155,8 @@ struct CompressionFile: Sendable {
         let directory = directory ?? url.deletingLastPathComponent()
         let base = url.deletingPathExtension().lastPathComponent
         let originalExtension = url.pathExtension
-        let fileExtension = originalExtension.isEmpty ? format.copyExtension : originalExtension
+        let useDefaultExtension = originalExtension.isEmpty || (format == .png && originalExtension.lowercased() != "png")
+        let fileExtension = useDefaultExtension ? format.copyExtension : originalExtension
         return try Self.withPrivateStagedCopy(contents, in: directory) { staged in
             var copy = 1
             while true {

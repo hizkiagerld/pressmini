@@ -72,10 +72,10 @@ struct CompressionView: View {
                 Text("Compress Files")
                     .font(.system(size: 29, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("PDF, JPG, or JPEG · Under 1 MB")
+                Text("PDF, JPG, JPEG, or PNG · Under 1 MB")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Text("Maximum input: PDF \(CompressionFile.Format.pdf.inputLimitMB) MB · JPG/JPEG \(CompressionFile.Format.jpeg.inputLimitMB) MB")
+                Text("Maximum input: PDF \(CompressionFile.Format.pdf.inputLimitMB) MB · JPG/JPEG/PNG \(CompressionFile.Format.jpeg.inputLimitMB) MB")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -127,7 +127,7 @@ struct CompressionView: View {
         if model.isBatch { return "doc.on.doc" }
         switch model.items.first?.file.format {
         case .pdf: return "doc.fill"
-        case .jpeg: return "photo"
+        case .jpeg, .png: return "photo"
         case nil: return "tray.and.arrow.down"
         }
     }
@@ -148,21 +148,21 @@ struct CompressionView: View {
 
     @ViewBuilder
     private func status(for item: CompressionModel.Item) -> some View {
-        let isJPEG = item.file.format == .jpeg
+        let format = item.file.format
         switch item.stage {
         case .ready:
             EmptyView()
         case .working:
             HStack(spacing: 12) {
                 ProgressView().controlSize(.small)
-                Text(isJPEG ? "Compressing JPEG…" : "Compressing images and checking text…")
+                Text(format == .pdf ? "Compressing images and checking text…" : "Compressing \(format.label)…")
                     .font(.callout)
             }
         case .alreadySmall(let bytes):
             note(
                 "Already under 1 MB",
-                detail: isJPEG
-                    ? "Your original JPEG is \(exactBytes(bytes))."
+                detail: format != .pdf
+                    ? "Your original \(format.label) is \(exactBytes(bytes))."
                     : "Your original is \(exactBytes(bytes)) and has selectable text.",
                 icon: "checkmark.circle.fill",
                 color: .green
@@ -173,12 +173,12 @@ struct CompressionView: View {
                 detail: "Export a PDF with selectable text from the source document, then try that copy.",
                 icon: "doc.text.magnifyingglass", color: .orange
             )
-        case .compressed(let contents, let originalBytes, let jpegPreview):
-            if let jpegPreview {
-                JPEGResultView(jpeg: jpegPreview)
+        case .compressed(let contents, let originalBytes, let imagePreview):
+            if let imagePreview {
+                ImageResultView(format: format, image: imagePreview, originalBytes: originalBytes, bytes: contents.data.count)
             } else {
                 note(
-                    isJPEG ? "Under 1 MB" : "Under 1 MB · Original text verified",
+                    format == .pdf ? "Under 1 MB · Original text verified" : "Under 1 MB",
                     detail: "\(exactBytes(originalBytes)) → \(exactBytes(contents.data.count))",
                     icon: "checkmark.circle.fill", color: .green
                 )
@@ -186,9 +186,7 @@ struct CompressionView: View {
         case .aboveLimit(let bytes):
             note(
                 "Could not reach 1 MB",
-                detail: isJPEG
-                    ? "The smallest JPEG within the quality and dimension limits was \(exactBytes(bytes))."
-                    : "The smallest version that retained the original text was \(exactBytes(bytes)).",
+                detail: sizeLimitDetail(format, bytes: bytes),
                 icon: "exclamationmark.circle.fill", color: .orange
             )
         case .inputTooLarge(let format):
@@ -201,6 +199,13 @@ struct CompressionView: View {
         case .failed(let title, let detail):
             note(title, detail: detail, icon: "exclamationmark.circle.fill", color: .orange)
         }
+    }
+
+    private func sizeLimitDetail(_ format: CompressionFile.Format, bytes: Int) -> String {
+        if format == .pdf {
+            return "The smallest version that retained the original text was \(exactBytes(bytes))."
+        }
+        return "The smallest \(format.label) within the quality and dimension limits was \(exactBytes(bytes))."
     }
 
     @ViewBuilder
