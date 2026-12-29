@@ -50,7 +50,7 @@ struct CompressionSelection: Sendable {
             messages.append(unreadableFolders == 1 ? "1 folder could not be opened." : "\(unreadableFolders) folders could not be opened.")
         }
         if messages.isEmpty {
-            return files.isEmpty ? "No PDFs or JPEGs found in the selected folders." : nil
+            return files.isEmpty ? "No PDFs, JPEGs, or PNGs found in the selected folders." : nil
         }
         return messages.joined(separator: " ")
     }

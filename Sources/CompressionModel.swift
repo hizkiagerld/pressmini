@@ -24,7 +24,7 @@ final class CompressionModel: ObservableObject {
         case working
         case alreadySmall(Int)
         case noText
-        case compressed(CompressionFile.Contents, originalBytes: Int, jpegPreview: CompressedJPEG? = nil)
+        case compressed(CompressionFile.Contents, originalBytes: Int, imagePreview: CGImage? = nil)
         case aboveLimit(Int)
         case inputTooLarge(CompressionFile.Format)
         case failed(title: String, detail: String)
@@ -102,9 +102,9 @@ final class CompressionModel: ObservableObject {
         guard !isBusy else { return }
         let panel = NSOpenPanel()
         panel.title = "Choose Files or Folders"
-        panel.message = "PDFs and JPEGs under 1 MB are unavailable."
+        panel.message = "PDFs, JPEGs, and PNGs under 1 MB are unavailable."
         panel.prompt = "Choose"
-        panel.allowedContentTypes = [.pdf, .jpeg]
+        panel.allowedContentTypes = CompressionFile.Format.contentTypes
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         panel.delegate = pickerDelegate
@@ -191,7 +191,7 @@ final class CompressionModel: ObservableObject {
     private func startCompression() {
         hasStartedCompression = true
         saveFeedback = nil
-        let showsJPEGPreview = !isBatch
+        let showsImagePreview = !isBatch
         let pending = items.indices.filter { items[$0].stage.isReady }
         job = Task {
             defer { job = nil }
@@ -200,7 +200,7 @@ final class CompressionModel: ObservableObject {
                 items[input.index].stage = .working
             }, operation: { input -> Stage in
                 do {
-                    return try await Self.compress(input.file, showsJPEGPreview: showsJPEGPreview)
+                    return try await Self.compress(input.file, showsImagePreview: showsImagePreview)
                 } catch is CancellationError {
                     return .ready
                 } catch {
@@ -215,7 +215,7 @@ final class CompressionModel: ObservableObject {
         }
     }
 
-    private nonisolated static func compress(_ file: CompressionFile, showsJPEGPreview: Bool) async throws -> Stage {
+    private nonisolated static func compress(_ file: CompressionFile, showsImagePreview: Bool) async throws -> Stage {
         try Task.checkCancellation()
         switch file.format {
         case .pdf:
@@ -229,7 +229,14 @@ final class CompressionModel: ObservableObject {
             switch try JPEGCompressor.compress(file.url) {
             case .alreadyBelowLimit(let contents): return .alreadySmall(contents.data.count)
             case .compressed(let jpeg):
-                return .compressed(jpeg.contents, originalBytes: jpeg.originalBytes, jpegPreview: showsJPEGPreview ? jpeg : nil)
+                return .compressed(jpeg.contents, originalBytes: jpeg.originalBytes, imagePreview: showsImagePreview ? jpeg.preview : nil)
+            case .aboveLimit(let bytes): return .aboveLimit(bytes)
+            }
+        case .png:
+            switch try await PNGCompressor.compress(file.url) {
+            case .alreadyBelowLimit(let contents): return .alreadySmall(contents.data.count)
+            case .compressed(let contents, let originalBytes, let preview):
+                return .compressed(contents, originalBytes: originalBytes, imagePreview: showsImagePreview ? preview : nil)
             case .aboveLimit(let bytes): return .aboveLimit(bytes)
             }
         }

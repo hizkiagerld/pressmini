@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 @main
 @MainActor
@@ -73,7 +75,49 @@ struct FinderBatchTests {
         precondition(!names.contains("Large_compressed.pdf") && !names.contains("Broken_compressed.jpg"))
         let otherCopy = try Data(contentsOf: other.appendingPathComponent("Photo 1_compressed.JPEG"))
         precondition(otherCopy == jpeg)
+        let enginePath = CommandLine.arguments.dropFirst().first ?? "build/PressMini PDF.app/Contents/Resources/Engine"
+        try await checkMixedPNG(directory: directory, jpeg: urls[0], engine: URL(fileURLWithPath: enginePath))
         print("Finder activation, selection limits, partial failures and output paths passed.")
+    }
+
+    private static func checkMixedPNG(directory: URL, jpeg: URL, engine: URL) async throws {
+        let png = directory.appendingPathComponent("Transparent.png")
+        let oversized = directory.appendingPathComponent("Oversized.png")
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 900, pixelsHigh: 900, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bitmapFormat: .alphaNonpremultiplied, bytesPerRow: 0, bitsPerPixel: 0
+        )!
+        let pixels = bitmap.bitmapData!
+        var state: UInt32 = 1
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let index = y * bitmap.bytesPerRow + x * 4
+                for channel in 0..<3 {
+                    state = 1_664_525 &* state &+ 1_013_904_223
+                    pixels[index + channel] = UInt8(truncatingIfNeeded: state >> 24)
+                }
+                pixels[index + 3] = x < 80 ? 0 : 128
+            }
+        }
+        let original = bitmap.representation(using: .png, properties: [:])!
+        precondition(original.count >= CompressionFile.byteLimit)
+        try original.write(to: png)
+        try Data(count: CompressionFile.Format.png.inputByteLimit + 1).write(to: oversized)
+
+        let summary = try await FinderCompression.run([png, jpeg, oversized], engine: engine) {
+            precondition($0.title == "One PNG exceeds the 20 MB limit")
+        }
+        precondition(summary.saved == 2 && summary.skipped == 1 && !summary.hasFailures, summary.detail)
+        let copy = directory.appendingPathComponent("Transparent_compressed.png")
+        let data = try Data(contentsOf: copy)
+        precondition(data.count < CompressionFile.byteLimit)
+        let source = CGImageSourceCreateWithData(data as CFData, nil)!
+        precondition(CGImageSourceGetType(source) as String? == UTType.png.identifier)
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)!
+        precondition(image.alphaInfo != .none && image.alphaInfo != .noneSkipFirst && image.alphaInfo != .noneSkipLast)
+        let originalAfter = try Data(contentsOf: png)
+        precondition(original == originalAfter)
     }
 
     private static func checkActivationRule() throws {
@@ -88,7 +132,7 @@ struct FinderBatchTests {
             return rule.evaluate(with: ["extensionItems": items])
         }
         precondition(accepts([["com.adobe.pdf"]]))
-        precondition(accepts([["com.adobe.pdf", "public.jpeg"]]))
+        precondition(accepts([["com.adobe.pdf", "public.jpeg", "public.png"]]))
         precondition(accepts([["public.jpeg"], ["com.adobe.pdf"]]))
         let selection = NSExtensionItem()
         selection.attachments = ["Report.pdf", "Photo.jpeg"].map {
@@ -97,6 +141,6 @@ struct FinderBatchTests {
         precondition(rule.evaluate(with: ["extensionItems": [selection]]))
         precondition(accepts([["public.file-url"], ["com.adobe.pdf"]]))
         precondition(!accepts([]) && !accepts([[]]))
-        precondition(!accepts([["public.jpeg", "public.png"]]))
+        precondition(!accepts([["public.jpeg", "com.compuserve.gif"]]))
     }
 }

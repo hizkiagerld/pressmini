@@ -83,7 +83,7 @@ private struct ActionRequest: @unchecked Sendable {
 
     private static func supports(_ identifier: String) -> Bool {
         guard let type = UTType(identifier) else { return false }
-        return type.conforms(to: .pdf) || type.conforms(to: .jpeg)
+        return CompressionFile.Format.contentTypes.contains { type.conforms(to: $0) }
     }
 
     private enum ActionError: LocalizedError {
@@ -92,7 +92,7 @@ private struct ActionRequest: @unchecked Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .invalidSelection: "Select one or more available PDF, JPG, or JPEG files."
+            case .invalidSelection: "Select one or more available PDF, JPG, JPEG, or PNG files."
             case .tooManyFiles: CompressionBatch.limitMessage
             }
         }

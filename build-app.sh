@@ -16,6 +16,7 @@ cp Info.plist "$app_path/Contents/Info.plist"
 cp FinderAction/Info.plist "$action_path/Contents/Info.plist"
 cp FinderAction/WorkerInfo.plist "$worker_path/Contents/Info.plist"
 cp Engine/compress_pdf.py "$engine_path/compress_pdf.py"
+cp Engine/compress_png.py "$engine_path/compress_png.py"
 "$python_command" -B Engine/bundle_runtime.py "$engine_path/Python"
 "$engine_path/Python/bin/python3" -I -B -c 'import PIL.Image, pypdf'
 
@@ -36,7 +37,7 @@ xcrun --sdk macosx swiftc \
     -module-cache-path "$module_cache" -module-name PressMiniFinderWorker \
     FinderAction/FinderWorker.swift FinderAction/FinderCompression.swift \
     Sources/CompressionBatch.swift Sources/CompressionFile.swift \
-    Sources/PDFCompressor.swift Sources/JPEGCompressor.swift \
+    Sources/CompressionEngine.swift Sources/PDFCompressor.swift Sources/JPEGCompressor.swift Sources/PNGCompressor.swift \
     -o "$worker_path/Contents/MacOS/PressMiniFinderWorker"
 
 codesign --force --sign - --entitlements FinderAction/FinderAction.entitlements "$action_path"
