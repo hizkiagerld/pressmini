@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 app_path="$PWD/build/PressMini PDF.app"
 module_cache="$PWD/build/module-cache"
 architecture="$(uname -m)"
@@ -12,9 +12,9 @@ python_command="${PRESSMINI_PYTHON:-python3}"
 
 mkdir -p "$app_path/Contents/MacOS" "$module_cache" "$engine_path" \
     "$action_path/Contents/MacOS" "$worker_path/Contents/MacOS"
-cp Info.plist "$app_path/Contents/Info.plist"
-cp FinderAction/Info.plist "$action_path/Contents/Info.plist"
-cp FinderAction/WorkerInfo.plist "$worker_path/Contents/Info.plist"
+cp macos/Info.plist "$app_path/Contents/Info.plist"
+cp macos/FinderAction/Info.plist "$action_path/Contents/Info.plist"
+cp macos/FinderAction/WorkerInfo.plist "$worker_path/Contents/Info.plist"
 cp Engine/compress_pdf.py "$engine_path/compress_pdf.py"
 cp Engine/compress_png.py "$engine_path/compress_png.py"
 "$python_command" -B Engine/bundle_runtime.py "$engine_path/Python"
@@ -23,24 +23,25 @@ cp Engine/compress_png.py "$engine_path/compress_png.py"
 xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -module-cache-path "$module_cache" -module-name PressMiniPDF \
-    Sources/*.swift -o "$app_path/Contents/MacOS/PressMiniPDF"
+    macos/Sources/*.swift -o "$app_path/Contents/MacOS/PressMiniPDF"
 
 xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -application-extension -parse-as-library -module-cache-path "$module_cache" \
     -module-name PressMiniFinderAction -Xlinker -e -Xlinker _NSExtensionMain \
-    FinderAction/ActionRequestHandler.swift Sources/CompressionBatch.swift Sources/CompressionFile.swift \
+    macos/FinderAction/ActionRequestHandler.swift macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
     -o "$action_path/Contents/MacOS/PressMiniFinderAction"
 
 xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -module-cache-path "$module_cache" -module-name PressMiniFinderWorker \
-    FinderAction/FinderWorker.swift FinderAction/FinderCompression.swift \
-    Sources/CompressionBatch.swift Sources/CompressionFile.swift \
-    Sources/CompressionEngine.swift Sources/PDFCompressor.swift Sources/JPEGCompressor.swift Sources/PNGCompressor.swift \
+    macos/FinderAction/FinderWorker.swift macos/FinderAction/FinderCompression.swift \
+    macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
+    macos/Sources/CompressionEngine.swift macos/Sources/PDFCompressor.swift \
+    macos/Sources/JPEGCompressor.swift macos/Sources/PNGCompressor.swift \
     -o "$worker_path/Contents/MacOS/PressMiniFinderWorker"
 
-codesign --force --sign - --entitlements FinderAction/FinderAction.entitlements "$action_path"
+codesign --force --sign - --entitlements macos/FinderAction/FinderAction.entitlements "$action_path"
 codesign --force --sign - "$worker_path"
 codesign --force --sign - "$app_path"
 echo "$app_path"

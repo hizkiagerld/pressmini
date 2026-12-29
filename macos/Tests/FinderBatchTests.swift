@@ -121,7 +121,7 @@ struct FinderBatchTests {
     }
 
     private static func checkActivationRule() throws {
-        let data = try Data(contentsOf: URL(fileURLWithPath: "FinderAction/Info.plist"))
+        let data = try Data(contentsOf: URL(fileURLWithPath: "macos/FinderAction/Info.plist"))
         let info = try PropertyListSerialization.propertyList(from: data, format: nil) as! NSDictionary
         let path = "NSExtension.NSExtensionAttributes.NSExtensionActivationRule"
         let rule = NSPredicate(format: info.value(forKeyPath: path) as! String)

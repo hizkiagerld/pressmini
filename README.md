@@ -2,6 +2,12 @@
 
 PressMini PDF is a macOS prototype for compressing PDFs, JPEGs, and static PNGs to **less than 1 MB per file**. It processes files on your Mac and saves separate copies.
 
+## Repository layout
+
+- [`Engine/`](Engine/) contains the shared Python engine, dependencies, and regression tests.
+- [`macos/`](macos/) contains the Swift app, Finder Quick Action, build script, and macOS tests.
+- [`windows/`](windows/) contains the shared engine checks for Windows 11. The Windows desktop app is planned.
+
 The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,000,000 bytes)** for JPG, JPEG, and PNG. If a file exceeds its format's limit, the app shows a warning before compression.
 
 The app's file picker disables inputs under **1 MB (1,000,000 bytes)**. If all selected files are under 1 MB, the app shows an alert. Click **OK** to clear the selection.
@@ -75,14 +81,14 @@ Save Copy, Save Copies, and Quick Actions create owner-only copies. The copies k
 
 If you used the previous prototype, move `Compress with PressMini.workflow` out of `~/Library/Services` to remove its Automator menu item.
 
-## Build locally
+## Build for macOS
 
-Use macOS 14 or later, Xcode Command Line Tools, and a standalone macOS CPython 3.12 installation. Create a virtual environment from that Python in the project directory.
+Use macOS 14 or later, Xcode Command Line Tools, and a standalone macOS CPython 3.12 installation. From the repository root, create a virtual environment with that Python.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r Engine/requirements.txt
-PRESSMINI_PYTHON=.venv/bin/python bash build-app.sh
+PRESSMINI_PYTHON=.venv/bin/python bash macos/build-app.sh
 open "build/PressMini PDF.app"
 ```
 
@@ -99,7 +105,7 @@ Check Save Copy and Quick Action file permissions with the Swift regression test
 ```bash
 mkdir -p build/module-cache
 xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
-  Sources/CompressionFile.swift Tests/CopyPermissionsTests.swift -o build/test-copy-permissions
+  macos/Sources/CompressionFile.swift macos/Tests/CopyPermissionsTests.swift -o build/test-copy-permissions
 build/test-copy-permissions
 ```
 
@@ -107,10 +113,10 @@ After building the app, compile and run the Finder batch regression tests from t
 
 ```bash
 xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
-  Sources/CompressionBatch.swift Sources/CompressionFile.swift \
-  Sources/CompressionEngine.swift Sources/PDFCompressor.swift \
-  Sources/JPEGCompressor.swift Sources/PNGCompressor.swift \
-  FinderAction/FinderCompression.swift Tests/FinderBatchTests.swift -o build/test-finder-batch
+  macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
+  macos/Sources/CompressionEngine.swift macos/Sources/PDFCompressor.swift \
+  macos/Sources/JPEGCompressor.swift macos/Sources/PNGCompressor.swift \
+  macos/FinderAction/FinderCompression.swift macos/Tests/FinderBatchTests.swift -o build/test-finder-batch
 build/test-finder-batch
 ```
 
