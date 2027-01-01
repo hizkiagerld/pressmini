@@ -11,7 +11,8 @@ mkdir -p build/jpeg-prototype
 xcrun --sdk macosx swiftc -swift-version 6 -O \
   -target "$(uname -m)-apple-macos14.0" \
   -module-cache-path build/module-cache \
-  macos/Sources/CompressionFile.swift macos/Sources/JPEGCompressor.swift \
+  macos/Sources/Models/CompressionFile.swift macos/Sources/Services/FileStorageService.swift \
+  macos/Sources/Services/Compressors/JPEGCompressor.swift \
   macos/Prototypes/JPEG/compress.swift -o build/jpeg-prototype/compress-jpeg
 ```
 

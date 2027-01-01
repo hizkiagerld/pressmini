@@ -12,6 +12,18 @@ The maximum input size is **10 MB (10,000,000 bytes)** for PDF and **20 MB (20,0
 
 The app's file picker disables inputs under **1 MB (1,000,000 bytes)**. If all selected files are under 1 MB, the app shows an alert. Click **OK** to clear the selection.
 
+## macOS architecture
+
+The Swift app uses MVVM with shared services under `macos/Sources/`.
+
+- `App/` starts the application and creates the main window.
+- `Models/` defines file metadata, selections, compression outcomes, item state, and batch progress.
+- `Views/` renders the SwiftUI window, image previews, and reusable components.
+- `ViewModels/` coordinates user actions and exposes observable state through `CompressionViewModel`.
+- `Services/` handles file dialogs, selection, storage, parallel processing, and compression. `Compressors/` contains the format-specific implementations.
+
+The main window and the Finder worker use the same `CompressionService` and `FileStorageService`. The window offers previews and manual saves. The worker saves automatically, including unchanged copies of valid files already under the limit. Finder-specific behavior stays in `macos/FinderAction/`.
+
 ## Compress a PDF
 
 1. Open `build/PressMini PDF.app` in Finder.
@@ -59,7 +71,7 @@ After **Save Copy…** or **Save Copies…**, click **Show in Finder** to select
 
 Selecting a folder adds compatible files directly inside it. The app compresses up to three files at a time. The progress bar reaches 100% when every queued file has passed verification. If some files fail, the summary shows how many, and you can save the copies that passed.
 
-The app saves `report.pdf` as `report_compressed.pdf`. If the name is in use, it tries `report (2)_compressed.pdf`.
+**Save Copy…** suggests `report_compressed.pdf` for `report.pdf`. If that name is taken in the source folder, it suggests `report (2)_compressed.pdf`. You can edit the name before saving. **Save Copies…** and Finder Quick Actions use the same naming pattern automatically.
 
 ## Compress from Finder
 
@@ -102,24 +114,12 @@ To run the PDF and PNG compression regression tests, use the same virtual enviro
 .venv/bin/python -m unittest discover -s Engine
 ```
 
-Check Save Copy and Quick Action file permissions with the Swift regression test.
+After building the macOS app, run the Swift regression tests from the repository root.
 
 ```bash
-mkdir -p build/module-cache
-xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
-  macos/Sources/CompressionFile.swift macos/Tests/CopyPermissionsTests.swift -o build/test-copy-permissions
-build/test-copy-permissions
+bash macos/test.sh
 ```
 
-After building the app, compile and run the Finder batch regression tests from the project root.
-
-```bash
-xcrun swiftc -swift-version 6 -module-cache-path build/module-cache \
-  macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
-  macos/Sources/CompressionEngine.swift macos/Sources/PDFCompressor.swift \
-  macos/Sources/JPEGCompressor.swift macos/Sources/PNGCompressor.swift \
-  macos/FinderAction/FinderCompression.swift macos/Tests/FinderBatchTests.swift -o build/test-finder-batch
-build/test-finder-batch
-```
+These tests cover selection, private copy permissions, Finder batches, and the app's compression and save workflow. The workflow tests use temporary samples, the bundled Python engine, and a test file picker. Check the native dialogs and Finder menu separately with the built app.
 
 PDF files at the project root and files under `build/` are ignored by Git so local test documents stay out of commits.

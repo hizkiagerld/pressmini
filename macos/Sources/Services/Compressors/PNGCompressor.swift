@@ -3,8 +3,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum PNGCompressionOutcome: Sendable {
-    case alreadyBelowLimit(CompressionFile.Contents)
-    case compressed(CompressionFile.Contents, originalBytes: Int, preview: CGImage)
+    case alreadyBelowLimit(FileContents)
+    case compressed(FileContents, originalBytes: Int, preview: CGImage)
     case aboveLimit(smallestBytes: Int)
 }
 
@@ -22,7 +22,7 @@ enum PNGCompressor {
         _ url: URL, engineDirectory: URL? = CompressionEngine.bundledDirectory
     ) async throws -> PNGCompressionOutcome {
         try Task.checkCancellation()
-        let input = try CompressionFile.readInput(url, as: .png)
+        let input = try FileStorageService.readInput(url, as: .png)
         let reply: Reply
         let output: Data?
         do {

@@ -16,14 +16,14 @@ enum JPEGCommand {
         }
         do {
             switch try JPEGCompressor.compress(input) {
-            case .alreadyBelowLimit(let bytes):
-                print("Already under 1 MB: \(bytes) bytes. Use the original.")
+            case .alreadyBelowLimit(let contents):
+                print("Already under 1 MB: \(contents.data.count) bytes. Use the original.")
             case .aboveLimit(let bytes):
                 FileHandle.standardError.write(Data("Smallest result: \(bytes) bytes.\n".utf8))
                 exit(1)
             case .compressed(let jpeg):
-                try jpeg.data.write(to: output, options: .withoutOverwriting)
-                print("\(jpeg.originalBytes) → \(jpeg.data.count) bytes | \(jpeg.originalWidth) × \(jpeg.originalHeight) → \(jpeg.preview.width) × \(jpeg.preview.height) px | quality \(jpeg.quality)")
+                try jpeg.contents.data.write(to: output, options: .withoutOverwriting)
+                print("\(jpeg.originalBytes) → \(jpeg.contents.data.count) bytes | \(jpeg.originalWidth) × \(jpeg.originalHeight) → \(jpeg.preview.width) × \(jpeg.preview.height) px | quality \(jpeg.quality)")
             }
         } catch {
             FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))

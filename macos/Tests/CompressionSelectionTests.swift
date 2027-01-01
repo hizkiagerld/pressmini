@@ -17,7 +17,7 @@ struct CompressionSelectionTests {
         try Data(count: CompressionFile.byteLimit).write(to: atTarget)
         try Data(count: CompressionFile.Format.pdf.inputByteLimit + 1).write(to: tooLarge)
 
-        let model = CompressionModel()
+        let model = CompressionViewModel()
         precondition(model.select([small]))
         try await waitUntil { !model.isSelecting }
         precondition(model.items.isEmpty && !model.canCompress && !model.hasStartedCompression)

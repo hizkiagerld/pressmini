@@ -3,12 +3,12 @@ import OSLog
 import PDFKit
 
 struct CompressedPDF: Sendable {
-    let contents: CompressionFile.Contents
+    let contents: FileContents
     let originalBytes: Int
 }
 
 enum PDFCompressionOutcome: Sendable {
-    case alreadyBelowLimit(CompressionFile.Contents)
+    case alreadyBelowLimit(FileContents)
     case compressed(CompressedPDF)
     case noText
     case aboveLimit(smallestBytes: Int)
@@ -71,7 +71,7 @@ enum PDFCompressor {
         _ url: URL,
         engineDirectory: URL? = CompressionEngine.bundledDirectory
     ) async throws -> PDFCompressionOutcome {
-        let inputContents = try CompressionFile.readInput(url, as: .pdf)
+        let inputContents = try FileStorageService.readInput(url, as: .pdf)
         let original = inputContents.data
         guard let document = PDFDocument(data: original), document.pageCount > 0 else {
             throw PDFCompressionError.unreadable
