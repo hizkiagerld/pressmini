@@ -23,13 +23,16 @@ cp Engine/compress_png.py "$engine_path/compress_png.py"
 xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -module-cache-path "$module_cache" -module-name PressMiniPDF \
-    macos/Sources/*.swift -o "$app_path/Contents/MacOS/PressMiniPDF"
+    macos/Sources/App/*.swift macos/Sources/Models/*.swift macos/Sources/ViewModels/*.swift \
+    macos/Sources/Views/*.swift macos/Sources/Views/Components/*.swift \
+    macos/Sources/Services/*.swift macos/Sources/Services/Compressors/*.swift \
+    -o "$app_path/Contents/MacOS/PressMiniPDF"
 
 xcrun --sdk macosx swiftc \
     -swift-version 6 -O -target "${architecture}-apple-macos14.0" \
     -application-extension -parse-as-library -module-cache-path "$module_cache" \
     -module-name PressMiniFinderAction -Xlinker -e -Xlinker _NSExtensionMain \
-    macos/FinderAction/ActionRequestHandler.swift macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
+    macos/FinderAction/ActionRequestHandler.swift macos/Sources/Services/CompressionBatch.swift macos/Sources/Models/CompressionFile.swift \
     -o "$action_path/Contents/MacOS/PressMiniFinderAction"
 
 xcrun --sdk macosx swiftc \
@@ -37,9 +40,10 @@ xcrun --sdk macosx swiftc \
     -module-cache-path "$module_cache" -module-name PressMiniFinderWorker \
     macos/FinderAction/FinderWorker.swift macos/FinderAction/FinderCompression.swift \
     macos/FinderAction/FinderProgressPanel.swift \
-    macos/Sources/CompressionBatch.swift macos/Sources/CompressionFile.swift \
-    macos/Sources/CompressionEngine.swift macos/Sources/PDFCompressor.swift \
-    macos/Sources/JPEGCompressor.swift macos/Sources/PNGCompressor.swift \
+    macos/Sources/Services/CompressionBatch.swift macos/Sources/Models/CompressionFile.swift \
+    macos/Sources/Models/CompressionOutcome.swift macos/Sources/Services/FileStorageService.swift \
+    macos/Sources/Services/CompressionEngine.swift macos/Sources/Services/CompressionService.swift \
+    macos/Sources/Services/Compressors/*.swift \
     -o "$worker_path/Contents/MacOS/PressMiniFinderWorker"
 
 codesign --force --sign - --entitlements macos/FinderAction/FinderAction.entitlements "$action_path"

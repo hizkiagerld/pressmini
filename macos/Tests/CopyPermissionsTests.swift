@@ -32,9 +32,9 @@ struct CopyPermissionsTests {
         try manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manual.path)
 
         let file = CompressionFile(source)!
-        let contents = try CompressionFile.readInput(source, as: .pdf)
-        try file.saveCopy(contents.replacingData(with: compressedData), to: manual)
-        try file.saveCompressedCopy(contents)
+        let contents = try FileStorageService.readInput(source, as: .pdf)
+        try FileStorageService.saveCopy(contents.replacingData(with: compressedData), from: file, to: manual)
+        try FileStorageService.saveCompressedCopy(contents, from: file)
 
         try checkFile(source, data: originalData, mode: sourceMode)
         try checkFile(manual, data: compressedData, mode: expectedMode)
@@ -53,9 +53,9 @@ struct CopyPermissionsTests {
         try addACL("everyone allow read", to: manual)
 
         let file = CompressionFile(source)!
-        let contents = try CompressionFile.readInput(source, as: .pdf)
-        try file.saveCopy(contents, to: manual)
-        try file.saveCompressedCopy(contents)
+        let contents = try FileStorageService.readInput(source, as: .pdf)
+        try FileStorageService.saveCopy(contents, from: file, to: manual)
+        try FileStorageService.saveCompressedCopy(contents, from: file)
 
         try checkFile(manual, data: original, mode: 0o400)
         try checkFile(quickAction, data: original, mode: 0o400)
@@ -101,9 +101,9 @@ struct CopyPermissionsTests {
             let compressed = Data("Compressed \(index)".utf8)
             try original.write(to: source)
             try manager.setAttributes([.posixPermissions: 0o440], ofItemAtPath: source.path)
-            let input = try CompressionFile.readInput(source, as: .jpeg)
-            let copy = try CompressionFile(source)!.saveCompressedCopy(
-                input.replacingData(with: compressed), in: destination
+            let input = try FileStorageService.readInput(source, as: .jpeg)
+            let copy = try FileStorageService.saveCompressedCopy(
+                input.replacingData(with: compressed), from: CompressionFile(source)!, in: destination
             )
             precondition(copy == destination.appendingPathComponent("Photo (\(index + 2))_compressed.jpg"))
             try checkFile(copy, data: compressed, mode: 0o400)
@@ -122,11 +122,11 @@ struct CopyPermissionsTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: firstCopy.path)
 
         let file = CompressionFile(source)!
-        let input = try CompressionFile.readInput(source, as: .jpeg)
+        let input = try FileStorageService.readInput(source, as: .jpeg)
         let contents = input.replacingData(with: Data("compressed".utf8))
         try await withThrowingTaskGroup(of: Void.self) { group in
             for _ in 1...4 {
-                group.addTask { try file.saveCompressedCopy(contents) }
+                group.addTask { try FileStorageService.saveCompressedCopy(contents, from: file) }
             }
             try await group.waitForAll()
         }

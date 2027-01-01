@@ -1,55 +1,20 @@
 import Darwin
 import Foundation
-import UniformTypeIdentifiers
 
-struct CompressionFile: Sendable {
-    enum Format: CaseIterable, Sendable {
-        case pdf
-        case jpeg
-        case png
+// Keep the permission metadata private to the service that reads and writes it.
+struct FileContents: Sendable {
+    let data: Data
+    fileprivate let copyPermissions: mode_t
 
-        static let contentTypes = allCases.map(\.contentType)
-
-        var contentType: UTType {
-            switch self {
-            case .pdf: .pdf
-            case .jpeg: .jpeg
-            case .png: .png
-            }
-        }
-        var copyExtension: String {
-            switch self {
-            case .pdf: "pdf"
-            case .jpeg: "jpg"
-            case .png: "png"
-            }
-        }
-        var label: String {
-            switch self {
-            case .pdf: "PDF"
-            case .jpeg: "JPEG"
-            case .png: "PNG"
-            }
-        }
-        var inputLimitMB: Int { self == .pdf ? 10 : 20 }
-        var inputByteLimit: Int { inputLimitMB * 1_000_000 }
-        var inputLimitMessage: String { "Choose a \(label) that is \(inputLimitMB) MB or smaller." }
+    func replacingData(with data: Data) -> Self {
+        Self(data: data, copyPermissions: copyPermissions)
     }
+}
 
-    static let byteLimit = 1_000_000
-
-    struct Contents: Sendable {
-        let data: Data
-        fileprivate let copyPermissions: mode_t
-
-        func replacingData(with data: Data) -> Self {
-            Self(data: data, copyPermissions: copyPermissions)
-        }
-    }
-
+enum FileStorageService {
     enum InputError: LocalizedError {
         case unreadable
-        case inputTooLarge(Format)
+        case inputTooLarge(CompressionFile.Format)
 
         var errorDescription: String? {
             switch self {
@@ -59,31 +24,7 @@ struct CompressionFile: Sendable {
         }
     }
 
-    let url: URL
-    let format: Format
-
-    init?(_ url: URL) {
-        guard url.isFileURL else { return nil }
-        switch url.pathExtension.lowercased() {
-        case "pdf":
-            format = .pdf
-        case "jpg", "jpeg":
-            format = .jpeg
-        case "png":
-            format = .png
-        default:
-            guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType,
-                  let detected = Format.allCases.first(where: { type.conforms(to: $0.contentType) }) else { return nil }
-            format = detected
-        }
-        self.url = url
-    }
-
-    var size: Int? {
-        try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-    }
-
-    static func readInput(_ url: URL, as format: Format) throws -> Contents {
+    static func readInput(_ url: URL, as format: CompressionFile.Format) throws -> FileContents {
         let inputByteLimit = format.inputByteLimit
         let descriptor = url.withUnsafeFileSystemRepresentation { path -> Int32 in
             guard let path else { return -1 }
@@ -105,7 +46,7 @@ struct CompressionFile: Sendable {
         }
         guard data.count <= inputByteLimit else { throw InputError.inputTooLarge(format) }
         let permissions = info.st_mode & (canRetainWritePermission(descriptor) ? 0o600 : 0o400)
-        return Contents(data: data, copyPermissions: permissions)
+        return FileContents(data: data, copyPermissions: permissions)
     }
 
     private static func canRetainWritePermission(_ descriptor: Int32) -> Bool {
@@ -131,7 +72,8 @@ struct CompressionFile: Sendable {
         return errno == EINVAL
     }
 
-    func saveCopy(_ contents: Contents, to destination: URL) throws {
+    static func saveCopy(_ contents: FileContents, from source: CompressionFile, to destination: URL) throws {
+        let url = source.url
         let resolvedSource = url.standardizedFileURL.resolvingSymlinksInPath()
         let resolvedDestination = destination.standardizedFileURL.resolvingSymlinksInPath()
         let sourceID = try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
@@ -150,18 +92,38 @@ struct CompressionFile: Sendable {
         }
     }
 
-    @discardableResult
-    func saveCompressedCopy(_ contents: Contents, in directory: URL? = nil) throws -> URL {
-        let directory = directory ?? url.deletingLastPathComponent()
+    private static func compressedCopyName(for source: CompressionFile, number: Int) -> String {
+        let url = source.url
+        let format = source.format
         let base = url.deletingPathExtension().lastPathComponent
         let originalExtension = url.pathExtension
         let useDefaultExtension = originalExtension.isEmpty || (format == .png && originalExtension.lowercased() != "png")
         let fileExtension = useDefaultExtension ? format.copyExtension : originalExtension
+        let suffix = number == 1 ? "" : " (\(number))"
+        return "\(base)\(suffix)_compressed.\(fileExtension)"
+    }
+
+    static func suggestedCopyName(for source: CompressionFile) -> String {
+        let directory = source.url.deletingLastPathComponent()
+        var number = 1
+        while true {
+            let name = compressedCopyName(for: source, number: number)
+            let candidate = directory.appendingPathComponent(name, isDirectory: false)
+            if !FileManager.default.fileExists(atPath: candidate.path) { return name }
+            number += 1
+        }
+    }
+
+    @discardableResult
+    static func saveCompressedCopy(
+        _ contents: FileContents, from source: CompressionFile, in directory: URL? = nil
+    ) throws -> URL {
+        let directory = directory ?? source.url.deletingLastPathComponent()
         return try Self.withPrivateStagedCopy(contents, in: directory) { staged in
             var copy = 1
             while true {
-                let name = copy == 1 ? "\(base)_compressed" : "\(base) (\(copy))_compressed"
-                let destination = directory.appendingPathComponent(name).appendingPathExtension(fileExtension)
+                let name = compressedCopyName(for: source, number: copy)
+                let destination = directory.appendingPathComponent(name, isDirectory: false)
                 do {
                     try Self.publish(staged, at: destination, replacingExisting: false)
                     return destination
@@ -173,7 +135,7 @@ struct CompressionFile: Sendable {
     }
 
     private static func withPrivateStagedCopy<Result>(
-        _ contents: Contents, in destinationDirectory: URL, publish: (URL) throws -> Result
+        _ contents: FileContents, in destinationDirectory: URL, publish: (URL) throws -> Result
     ) throws -> Result {
         let fileManager = FileManager.default
         let stagingDirectory = try fileManager.url(
